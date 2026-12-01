@@ -108,14 +108,35 @@ export function detectMaCross(
   return null;
 }
 
-export function computeIndicators(bars: readonly DailyBar[]): Indicators {
-  if (bars.length === 0) throw new Error("computeIndicators: bars is empty");
-  for (let i = 1; i < bars.length; i++) {
-    if (bars[i].date <= bars[i - 1].date) {
-      throw new Error(`computeIndicators: bars must be sorted ascending by date (at ${bars[i].date})`);
+/** KRX 일일 가격제한폭(±30%). 이를 넘는 전일 대비 변동은 정상 거래가 아니라 분할·병합·분할재상장 등이다 */
+export const PRICE_LIMIT = 0.3;
+
+/**
+ * 공공데이터 시세는 수정주가가 아니다. 액면분할 등으로 가격 기준이 바뀐 날(가격제한폭 초과 변동)이 있으면
+ * 그 이전 일봉은 섞어 계산하면 틀리므로, 마지막 단절 이후 일봉만 남긴다.
+ */
+export function sinceLastPriceBreak(bars: readonly DailyBar[], limit = PRICE_LIMIT): readonly DailyBar[] {
+  // 반올림 여유 0.5%p
+  const lo = 1 - limit - 0.005;
+  const hi = 1 + limit + 0.005;
+  for (let i = bars.length - 1; i >= 1; i--) {
+    const prev = bars[i - 1].close;
+    if (prev <= 0) continue;
+    const r = bars[i].close / prev;
+    if (r < lo || r > hi) return bars.slice(i);
+  }
+  return bars;
+}
+
+export function computeIndicators(input: readonly DailyBar[]): Indicators {
+  if (input.length === 0) throw new Error("computeIndicators: bars is empty");
+  for (let i = 1; i < input.length; i++) {
+    if (input[i].date <= input[i - 1].date) {
+      throw new Error(`computeIndicators: bars must be sorted ascending by date (at ${input[i].date})`);
     }
   }
 
+  const bars = sinceLastPriceBreak(input);
   const closes = bars.map((b) => b.close);
   const volumes = bars.map((b) => b.volume);
   const latest = bars[bars.length - 1];

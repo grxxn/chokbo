@@ -140,6 +140,18 @@ describe("computeIndicators", () => {
     expect(ind.from52wHigh).toBeNull();
     expect(ind.maCross).toBeNull();
   });
+  it("ignores history before a price break such as a stock split", () => {
+    // 1년치 1,000원 → 5:1 분할 → 200원
+    const closes = [...repeat(1000, 250), ...repeat(200, 30)];
+    const ind = computeIndicators(makeBars(closes));
+    expect(ind.ma20).toBe(200);
+    expect(ind.ma60).toBeNull(); // 분할 후 30일뿐
+    expect(ind.from52wHigh).toBeNull(); // 분할 전 고점과 비교하지 않음
+  });
+  it("keeps history when moves stay within the ±30% limit", () => {
+    const closes = [...repeat(1000, 250), 700, ...repeat(700, 9)];
+    expect(computeIndicators(makeBars(closes)).from52wHigh).toBeCloseTo(-0.3);
+  });
   it("rejects empty or unsorted input", () => {
     expect(() => computeIndicators([])).toThrow();
     const bars = makeBars([1, 2, 3]);
