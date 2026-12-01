@@ -1,36 +1,49 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 촉보 (chokbo)
 
-## Getting Started
+하루 한 번 나오는 직감형 주식 **참고** 리포트. 투자 권유가 아닙니다.
+기획과 작업 순서는 [PLAN.md](PLAN.md)를 보세요.
 
-First, run the development server:
+## 스택
+
+Next.js (App Router) · Supabase (Postgres) · Vercel Cron · pnpm
+
+## 로컬 실행
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
+pnpm install
+cp .env.example .env.local   # 값 채우기
 pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+모든 키는 서버 전용입니다. `NEXT_PUBLIC_` 접두사를 붙이지 마세요.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## DB 마이그레이션
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+스키마는 [`supabase/migrations/`](supabase/migrations)에 있습니다.
 
-## Learn More
+**방법 A: SQL Editor (CLI 없이)**
+Supabase 대시보드 → SQL Editor에 마이그레이션 파일 내용을 붙여 넣고 실행합니다. 파일 이름 순서대로 한 번씩만 실행하세요.
 
-To learn more about Next.js, take a look at the following resources:
+**방법 B: Supabase CLI**
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+pnpm dlx supabase login
+pnpm dlx supabase link --project-ref <프로젝트 ref>
+pnpm dlx supabase db push
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+### 테이블 요약
 
-## Deploy on Vercel
+| 테이블 | 키 | 쓰기 | 읽기 |
+| --- | --- | --- | --- |
+| `stocks` | code | 배치 | 누구나 |
+| `daily_prices` | (code, date) | 배치 | 누구나 |
+| `indicators` | (code, date) | 배치 | 누구나 |
+| `jev_decisions` | (code, date, question_key) | 배치 | 누구나 |
+| `reports` | (scope, date) | 배치 | 누구나 |
+| `filings` | rcept_no | 배치 | 누구나 |
+| `news` | (code, url) | 배치 | 누구나 |
+| `watchlist` | (user_id, code) | 본인 | 본인 |
+| `batch_runs` | (date, step) | 배치 | 배치만 |
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+배치는 `SUPABASE_SERVICE_ROLE_KEY`(RLS 우회)로 upsert하고, 페이지는 `SUPABASE_ANON_KEY`로 읽기만 합니다.
