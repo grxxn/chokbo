@@ -1,168 +1,219 @@
 import Link from "next/link";
-import { Suspense } from "react";
+import { Suspense, type ReactNode } from "react";
 import { getHomeData, type HomeData, type StockOverview } from "@/lib/data/queries";
 import { formatChange, formatDateKo, formatPrice } from "@/lib/view/format";
+import { Choki } from "./_components/Choki";
 import { StockSearch } from "./_components/StockSearch";
-import { StockTable } from "./_components/StockTable";
-import { Card, Change, Keyword, PointList, SectionTitle } from "./_components/ui";
+import { BriefingTabs } from "./_components/BriefingTabs";
+import { Bubble, Change, Keyword, NewsTag, NoteCard, SectionTitle, SignalChip } from "./_components/ui";
 
 export default function HomePage() {
   return (
-    <Suspense fallback={<p className="py-20 text-center text-sm text-muted">불러오는 중…</p>}>
+    <Suspense fallback={<Loading />}>
       <Home />
     </Suspense>
+  );
+}
+
+function Loading() {
+  return (
+    <div className="flex flex-col items-center gap-3 py-20 text-sm text-muted">
+      <Choki mood="calm" size={72} effects={false} />
+      촉이가 소식을 정리하는 중이에요…
+    </div>
   );
 }
 
 async function Home() {
   const data = await getHomeData();
   if (!data.date) {
-    return <p className="py-20 text-center text-sm text-muted">아직 수집된 데이터가 없어요. 배치를 먼저 실행해 주세요.</p>;
+    return (
+      <div className="flex flex-col items-center gap-3 py-20 text-sm text-muted">
+        <Choki mood="unsure" size={72} />
+        아직 전해 드릴 소식이 없어요. 배치를 먼저 실행해 주세요.
+      </div>
+    );
   }
   const stocks = data.stocks.filter((s) => s.kind === "stock");
   const etfs = data.stocks.filter((s) => s.kind === "etf");
-  const byChange = stocks.filter((s) => s.change !== null).sort((a, b) => b.change! - a.change!);
-  const gainers = byChange.filter((s) => s.change! > 0).slice(0, 3);
-  const losers = byChange.filter((s) => s.change! < 0).reverse().slice(0, 3);
 
   return (
-    <div className="space-y-8">
-      <MarketHero date={data.date} report={data.market} stocks={stocks} />
+    <div className="space-y-10">
+      <NewsDesk date={data.date} report={data.market} stocks={stocks} />
 
       <StockSearch stocks={data.stocks.map((s) => ({ code: s.code, name: s.name }))} />
 
-      <section>
-        <SectionTitle title="오늘 눈에 띈 종목" desc="전일 대비 가장 많이 움직인 종목이에요. 누르면 종목 리포트로 이동해요." />
-        <div className="grid gap-4 md:grid-cols-2">
-          <MoverList title="많이 오른 종목" stocks={gainers} empty="오른 종목이 없어요." />
-          <MoverList title="내린 종목" stocks={losers} empty="내린 종목이 없어요." />
-        </div>
-      </section>
+      <Headlines stocks={stocks} />
 
       {data.market && (
         <section>
-          <SectionTitle title="왜 이렇게 봤나요?" desc="Claude가 30개 종목의 움직임과 판단 결과를 읽고 정리했어요." />
-          <div className="grid gap-4 md:grid-cols-2">
-            <Card>
-              <h3 className="mb-3 text-sm font-bold text-accent">이렇게 본 근거</h3>
-              <PointList items={data.market.reasons} kind="reason" />
-            </Card>
-            <Card>
-              <h3 className="mb-3 text-sm font-bold text-held">주의할 점</h3>
-              <PointList items={data.market.risks} kind="risk" />
-            </Card>
+          <SectionTitle title="촉이의 해설" desc={`Claude가 ${stocks.length}개 종목의 움직임과 판단 결과를 읽고 정리했어요.`} />
+          <div className="grid gap-5 md:grid-cols-2">
+            <NoteCard mood="calm" title="이렇게 봤어요" kind="reason" items={data.market.reasons} />
+            <NoteCard mood="worried" title="이건 조심해요" kind="risk" items={data.market.risks} />
           </div>
         </section>
       )}
 
       <section>
-        <SectionTitle title="국내 주식" desc={`시가총액 상위 ${stocks.length}개 종목의 오늘 참고 신호예요.`} />
-        <Card>
-          <StockTable stocks={stocks} />
-        </Card>
+        <SectionTitle title="종목 브리핑" desc="촉이가 종목마다 오늘의 참고 의견을 붙였어요." />
+        <BriefingTabs
+          tabs={[
+            {
+              key: "stock",
+              label: "국내 주식",
+              desc: `시가총액 상위 ${stocks.length}개 종목이에요.`,
+              aside: `${formatDateKo(data.date)} 종가 기준`,
+              stocks,
+            },
+            ...(etfs.length > 0
+              ? [
+                  {
+                    key: "etf",
+                    label: "해외주식 ETF",
+                    desc: "국내에 상장된 해외주식 ETF, 따라가는 지수마다 하나씩이에요. 전날 밤 해외 시장과 환율이 반영된 가격이에요.",
+                    aside: data.etfDate ? `${formatDateKo(data.etfDate)} 종가 기준` : undefined,
+                    stocks: etfs,
+                  },
+                ]
+              : []),
+          ]}
+        />
       </section>
 
-      {etfs.length > 0 && (
-        <section>
-          <SectionTitle
-            title="해외주식 ETF"
-            desc={`국내에 상장된 해외주식 ETF를 따라가는 지수마다 하나씩, 순자산이 큰 순서로 ${etfs.length}개 골랐어요. 전날 밤 해외 시장과 환율이 반영된 가격이에요.`}
-            aside={data.etfDate ? `${formatDateKo(data.etfDate)} 종가 기준` : undefined}
-          />
-          <Card>
-            <StockTable stocks={etfs} />
-          </Card>
-        </section>
-      )}
       <SignalGuide />
     </div>
   );
 }
 
-/* ---------- 오늘의 시장 한 줄 ---------- */
+/* ---------- 뉴스데스크: 촉이가 오늘의 시장을 전한다 ---------- */
 
-function MarketHero({ date, report, stocks }: { date: string; report: HomeData["market"]; stocks: StockOverview[] }) {
+function NewsDesk({ date, report, stocks }: { date: string; report: HomeData["market"]; stocks: StockOverview[] }) {
   const changes = stocks.map((s) => s.change).filter((x): x is number => x !== null);
   const up = changes.filter((x) => x >= 0.0005).length;
   const down = changes.filter((x) => x <= -0.0005).length;
-  const flat = changes.length - up - down;
   const avg = changes.length ? changes.reduce((a, b) => a + b, 0) / changes.length : null;
+  const ticker = stocks
+    .filter((s) => s.change !== null)
+    .sort((a, b) => Math.abs(b.change!) - Math.abs(a.change!))
+    .slice(0, 10);
 
   return (
-    <section className="overflow-hidden rounded-3xl bg-[#14213d] text-white">
-      <div className="grid gap-8 p-6 md:p-9 lg:grid-cols-[minmax(0,1fr)_300px]">
-        <div>
-          <p className="text-sm text-white/60">{formatDateKo(date)} 장 마감 기준 · 오늘의 시장</p>
-          <h1 className="mt-3 text-2xl font-bold leading-snug tracking-tight md:text-[28px]">
+    <section className="overflow-hidden rounded-[28px] border-2 border-ink bg-desk">
+      <div className="flex flex-col items-center gap-6 px-5 pt-6 md:flex-row md:items-end md:gap-8 md:px-10 md:pt-9">
+        <div className="flex shrink-0 flex-col items-center">
+          <span className="mb-2 rounded-md bg-news px-3 py-1 font-display text-base text-white">촉보 LIVE</span>
+          <Choki size={180} label="마이크를 들고 오늘 소식을 전하는 촉보 기자 촉이" className="md:h-[210px] md:w-[210px]" />
+          <div className="-mt-6 h-6 w-[220px] rounded-t-lg bg-desk-soft md:w-[250px]" aria-hidden />
+        </div>
+        <Bubble className="mb-6 w-full min-w-0 md:mb-9 md:flex-1">
+          <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
+            <NewsTag />
+            {formatDateKo(date)} 장 마감 · 시가총액 상위 {stocks.length}종목
+          </p>
+          <h1 className="mt-3 font-display text-[26px] leading-snug md:text-[32px]">
             {report?.summary ?? "오늘의 시장 리포트가 아직 없어요."}
           </h1>
-          {report && report.keywords.length > 0 && (
-            <div className="mt-5 flex flex-wrap gap-2">
-              {report.keywords.map((k) => (
-                <Keyword key={k} dark>
-                  {k}
-                </Keyword>
+          <div className="mt-4 flex flex-wrap gap-2 text-sm">
+            <Stat tone={avg !== null && avg < 0 ? "fall" : "rise"}>평균 {avg === null ? "-" : formatChange(avg)}</Stat>
+            <Stat tone="rise">오른 종목 {up}</Stat>
+            <Stat tone="fall">내린 종목 {down}</Stat>
+            {report?.keywords.map((k) => <Keyword key={k}>{k}</Keyword>)}
+          </div>
+        </Bubble>
+      </div>
+      {ticker.length > 0 && (
+        <div className="flex h-12 items-stretch border-t-2 border-ink bg-white">
+          <span className="flex shrink-0 items-center bg-news px-4 font-display text-lg text-white">촉보</span>
+          <div className="relative min-w-0 flex-1 overflow-hidden">
+            <div className="ticker flex h-full w-max items-center">
+              {[0, 1].map((copy) => (
+                <ul key={copy} className="flex items-center gap-10 pl-6 pr-4 text-[15px]" aria-hidden={copy === 1}>
+                  {ticker.map((s) => (
+                    <li key={s.code} className="whitespace-nowrap">
+                      <Link href={`/stocks/${s.code}`} tabIndex={copy === 1 ? -1 : undefined} className="hover:underline">
+                        {s.name} <Change value={s.change} className="font-bold" />
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
               ))}
             </div>
-          )}
-        </div>
-        <div className="rounded-2xl bg-white/8 p-5">
-          <p className="text-xs text-white/60">상위 {stocks.length}개 종목 평균</p>
-          <p className={`mt-1 text-4xl font-bold tabular-nums ${avg === null ? "" : avg > 0 ? "text-[#ff8a8a]" : avg < 0 ? "text-[#8fb0ff]" : ""}`}>
-            {formatChange(avg)}
-          </p>
-          <div className="mt-5 flex h-2 overflow-hidden rounded-full bg-white/15">
-            <div className="bg-[#ff6b6b]" style={{ width: `${(up / Math.max(changes.length, 1)) * 100}%` }} />
-            <div className="bg-white/30" style={{ width: `${(flat / Math.max(changes.length, 1)) * 100}%` }} />
-            <div className="bg-[#6f95ff]" style={{ width: `${(down / Math.max(changes.length, 1)) * 100}%` }} />
-          </div>
-          <div className="mt-2 flex justify-between text-sm tabular-nums">
-            <span className="text-[#ff8a8a]">상승 {up}</span>
-            {flat > 0 && <span className="text-white/60">보합 {flat}</span>}
-            <span className="text-[#8fb0ff]">하락 {down}</span>
           </div>
         </div>
+      )}
+    </section>
+  );
+}
+
+function Stat({ tone, children }: { tone: "rise" | "fall"; children: ReactNode }) {
+  return (
+    <span className={`rounded-full px-3 py-1 font-bold tabular-nums ${tone === "rise" ? "bg-rise-soft text-rise" : "bg-fall-soft text-fall"}`}>
+      {children}
+    </span>
+  );
+}
+
+/* ---------- 오늘의 헤드라인 ---------- */
+
+function Headlines({ stocks }: { stocks: StockOverview[] }) {
+  const byChange = stocks.filter((s) => s.change !== null).sort((a, b) => b.change! - a.change!);
+  const gainers = byChange.filter((s) => s.change! > 0);
+  const losers = byChange.filter((s) => s.change! < 0).reverse();
+  // 많이 오른 종목 둘 + 가장 많이 내린 종목 하나. 한쪽이 없으면 다른 쪽으로 채운다
+  const picks = [...gainers.slice(0, losers.length ? 2 : 3), ...losers.slice(0, gainers.length ? 1 : 3)].slice(0, 3);
+  if (picks.length === 0) return null;
+
+  return (
+    <section>
+      <SectionTitle title="오늘의 헤드라인" desc="가장 많이 움직인 종목이에요. 누르면 촉이가 자세히 알려 드려요." />
+      <div className="grid gap-5 md:grid-cols-3">
+        {picks.map((s) => {
+          const rise = s.change! > 0;
+          return (
+            <Link
+              key={s.code}
+              href={`/stocks/${s.code}`}
+              className="flex flex-col gap-3 rounded-[18px] border-2 border-ink bg-white p-5 shadow-pop transition hover:-translate-y-0.5 hover:shadow-[6px_6px_0_#2b2118]"
+            >
+              <div className="flex items-center gap-2">
+                <span className={`rounded px-2 py-0.5 text-xs font-bold text-white ${rise ? "bg-news" : "bg-desk"}`}>{rise ? "급등" : "하락"}</span>
+                <span className="font-bold">{s.name}</span>
+                <Change value={s.change} className="ml-auto text-lg font-bold" />
+              </div>
+              <p className="font-display text-xl leading-snug">{s.summary ?? `${s.name} 소식은 아직 정리 중이에요.`}</p>
+              <div className="mt-auto flex items-center justify-between gap-2">
+                <SignalChip signal={s.signal} lean={s.lean} />
+                {s.close !== null && <span className="text-xs text-muted tabular-nums">{formatPrice(s.close)}</span>}
+              </div>
+            </Link>
+          );
+        })}
       </div>
     </section>
   );
 }
 
-function MoverList({ title, stocks, empty }: { title: string; stocks: StockOverview[]; empty: string }) {
-  return (
-    <Card className="p-0 md:p-0">
-      <h3 className="px-5 pt-5 text-sm font-bold md:px-6">{title}</h3>
-      {stocks.length === 0 ? (
-        <p className="px-5 pb-5 pt-3 text-sm text-muted md:px-6">{empty}</p>
-      ) : (
-        <ul className="mt-2 pb-2">
-          {stocks.map((s) => (
-            <li key={s.code}>
-              <Link href={`/stocks/${s.code}`} className="flex items-start gap-4 px-5 py-3 hover:bg-page/70 md:px-6">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-baseline gap-2">
-                    <span className="font-bold">{s.name}</span>
-                    <span className="text-xs text-muted tabular-nums">{s.close === null ? "" : formatPrice(s.close)}</span>
-                  </div>
-                  {s.summary && <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted">{s.summary}</p>}
-                </div>
-                <Change value={s.change} className="shrink-0 text-lg font-bold" />
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Card>
-  );
-}
+/* ---------- 신호 읽는 법 ---------- */
 
 function SignalGuide() {
   return (
-    <details className="mt-3 text-sm text-muted">
-      <summary className="cursor-pointer select-none">참고 신호는 어떻게 읽나요?</summary>
-      <ul className="mt-2 list-disc space-y-1 pl-5 text-xs leading-relaxed">
+    <details className="group rounded-[18px] border-2 border-dashed border-line bg-white/60 px-5 py-4 text-sm">
+      <summary className="flex cursor-pointer select-none items-center gap-2 font-bold">
+        <Choki mood="unsure" size={28} effects={false} />
+        촉이의 의견은 어떻게 읽나요?
+        <span className="ml-auto text-muted transition group-open:rotate-180">▾</span>
+      </summary>
+      <div className="mt-4 flex flex-wrap gap-3">
+        <SignalChip signal="add" />
+        <SignalChip signal="hold" />
+        <SignalChip signal="reduce" />
+        <SignalChip signal="held" />
+      </div>
+      <ul className="mt-4 list-disc space-y-1 pl-5 text-xs leading-relaxed text-muted">
         <li>판단 모델(Jev)이 지표·공시·뉴스를 보고 &quot;이미 가진 사람이라면&quot; 어떻게 할지 고른 참고 의견이에요.</li>
-        <li>모델의 확신도가 80%를 넘을 때만 추가매수 고려 / 관망 / 비중축소 고려로 보여 줘요.</li>
-        <li>그보다 낮으면 &quot;판단 보류&quot;로 표시하고, 모델이 어느 쪽으로 기울었는지만 작게 알려 드려요.</li>
+        <li>확신이 80%를 넘을 때만 추가매수 고려 / 관망 / 비중축소 고려로 보여 줘요.</li>
+        <li>그보다 낮으면 촉이가 갸우뚱하며 &quot;판단 보류&quot;로 표시하고, 모델이 어느 쪽으로 기울었는지만 작게 알려 드려요.</li>
         <li>매수·매도 권유가 아니에요. 시세는 하루 늦게 반영돼요.</li>
       </ul>
     </details>

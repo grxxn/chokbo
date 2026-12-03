@@ -5,7 +5,7 @@ import { OPINION_LABEL, TREND_LABEL, VOLATILITY_LABEL, argmax, formatProb } from
 export function JevDetails({ data }: { data: StockPageData }) {
   const first = data.decisions[0];
   return (
-    <details className="group rounded-2xl border border-line/70 bg-white">
+    <details className="group rounded-[18px] border-2 border-ink bg-white shadow-pop">
       <summary className="flex cursor-pointer select-none items-center justify-between px-5 py-4 md:px-6">
         <span>
           <span className="font-bold">판단 모델 원본 보기</span>
@@ -13,7 +13,7 @@ export function JevDetails({ data }: { data: StockPageData }) {
         </span>
         <span className="text-muted transition group-open:rotate-180">▾</span>
       </summary>
-      <div className="space-y-6 border-t border-line/70 px-5 py-5 md:px-6">
+      <div className="space-y-6 border-t-2 border-dashed border-line px-5 py-5 md:px-6">
         {first && (
           <p className="text-xs text-muted">
             모델 {first.engine}

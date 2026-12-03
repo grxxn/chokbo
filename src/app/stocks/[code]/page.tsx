@@ -10,6 +10,7 @@ import {
   formatPrice,
   formatProb,
   leanOf,
+  SIGNAL_LABEL,
   readFilings,
   readNews,
   readRsi,
@@ -21,7 +22,8 @@ import {
   type Reading,
 } from "@/lib/view/format";
 import { RememberStock } from "../../_components/RememberStock";
-import { Card, Change, Keyword, PointList, SectionTitle, SignalChip, TONE_BG, TONE_TEXT } from "../../_components/ui";
+import { Choki, SIGNAL_MOOD } from "../../_components/Choki";
+import { Bubble, Card, Change, Keyword, NewsTag, NoteCard, SectionTitle, SignalChip, TONE_BG, TONE_TEXT } from "../../_components/ui";
 import { Feeds } from "./Feeds";
 import { JevDetails } from "./JevDetails";
 import { PriceChart } from "./PriceChart";
@@ -36,7 +38,14 @@ export async function generateStaticParams() {
 
 export default function StockPage(props: PageProps<"/stocks/[code]">) {
   return (
-    <Suspense fallback={<p className="py-20 text-center text-sm text-muted">리포트를 불러오는 중…</p>}>
+    <Suspense
+      fallback={
+        <div className="flex flex-col items-center gap-3 py-20 text-sm text-muted">
+          <Choki mood="calm" size={72} effects={false} />
+          촉이가 리포트를 가져오는 중이에요…
+        </div>
+      }
+    >
       <StockReport params={props.params} />
     </Suspense>
   );
@@ -48,23 +57,23 @@ async function StockReport({ params }: { params: PageProps<"/stocks/[code]">["pa
   if (!data) notFound();
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-10">
       <RememberStock code={data.stock.code} name={data.stock.name} />
 
       <div>
-        <Link href="/" className="text-sm text-muted hover:text-ink">
-          ← 전체 종목
+        <Link href="/" className="text-sm text-muted hover:text-news">
+          ← 오늘의 소식으로
         </Link>
         <div className="mt-3 flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
           <div>
-            <h1 className="text-3xl font-bold tracking-tight">
+            <h1 className="font-display text-[40px] leading-tight">
               {data.stock.name}
-              <span className="ml-2 text-base font-normal text-muted tabular-nums">
+              <span className="ml-2 font-sans text-base font-normal text-muted tabular-nums">
                 {data.stock.code} · {data.stock.kind === "etf" ? "해외주식 ETF" : data.stock.market}
               </span>
             </h1>
             <div className="mt-2 flex items-baseline gap-3">
-              <span className="text-3xl font-bold tabular-nums">{formatPrice(data.close)}</span>
+              <span className="font-display text-[34px] tabular-nums">{formatPrice(data.close)}</span>
               <Change value={data.change} className="text-lg font-bold" />
               <span className="text-sm text-muted">전일 대비</span>
             </div>
@@ -80,11 +89,11 @@ async function StockReport({ params }: { params: PageProps<"/stocks/[code]">["pa
 
       <section>
         <SectionTitle
-          title="신호 한눈에"
+          title="현장 체크"
           desc={
             data.stock.kind === "etf"
-              ? "판단 모델이 지표와 해외 시장 뉴스를 읽고 답한 결과예요."
-              : "판단 모델이 지표·공시·뉴스를 읽고 네 가지 질문에 답한 결과예요."
+              ? "촉이가 판단 모델과 함께 지표와 해외 시장 뉴스를 확인했어요."
+              : "촉이가 판단 모델과 함께 지표·공시·뉴스 네 가지를 확인했어요."
           }
         />
         <SignalTiles data={data} />
@@ -92,7 +101,7 @@ async function StockReport({ params }: { params: PageProps<"/stocks/[code]">["pa
 
       <section>
         <SectionTitle title="가격 흐름" desc={data.barsTrimmed ? "액면분할 등으로 가격 기준이 바뀐 날 이후만 보여 줘요." : "일봉과 20일·60일 이동평균선이에요."} />
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
           <Card>
             <PriceChart bars={data.bars} />
           </Card>
@@ -102,27 +111,21 @@ async function StockReport({ params }: { params: PageProps<"/stocks/[code]">["pa
 
       {data.report && (
         <section>
-          <SectionTitle title="왜 이런 신호인가요?" desc="Claude가 위 자료를 읽고 근거와 주의할 점을 정리했어요." />
-          <div className="grid gap-4 md:grid-cols-2">
-            <Card>
-              <h3 className="mb-3 text-sm font-bold text-accent">신호의 근거</h3>
-              <PointList items={data.report.reasons} kind="reason" />
-            </Card>
-            <Card>
-              <h3 className="mb-3 text-sm font-bold text-held">주의할 점</h3>
-              <PointList items={data.report.risks} kind="risk" />
-            </Card>
+          <SectionTitle title="촉이의 취재 수첩" desc="Claude가 위 자료를 읽고 근거와 주의할 점을 정리했어요." />
+          <div className="grid gap-5 md:grid-cols-2">
+            <NoteCard mood="calm" title="이렇게 봤어요" kind="reason" items={data.report.reasons} />
+            <NoteCard mood="worried" title="이건 조심해요" kind="risk" items={data.report.risks} />
           </div>
         </section>
       )}
 
       <section>
         <SectionTitle
-          title="최근 소식"
+          title="관련 소식"
           desc={
             data.stock.kind === "etf"
-              ? "이 ETF가 따라가는 시장의 뉴스예요. 점 색은 모델이 본 분위기예요."
-              : "판단에 쓴 뉴스와 공시예요. 점 색은 모델이 본 분위기예요."
+              ? "이 ETF가 따라가는 시장의 뉴스예요. 촉이가 분위기를 붙여 뒀어요."
+              : "판단에 쓴 뉴스와 공시예요. 촉이가 분위기를 붙여 뒀어요."
           }
         />
         <Feeds data={data} />
@@ -144,54 +147,55 @@ function Verdict({ data }: { data: StockPageData }) {
   const signal = signalOf(opinion);
   const lean = leanOf(opinion);
   const conf = opinion?.confidence ?? null;
+  const mood = SIGNAL_MOOD[signal];
 
   return (
-    <section className="overflow-hidden rounded-3xl bg-[#14213d] text-white">
-      <div className="grid gap-8 p-6 md:p-8 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div>
-          <p className="text-sm text-white/60">오늘의 한 줄</p>
-          <p className="mt-2 text-2xl font-bold leading-snug tracking-tight md:text-[26px]">
-            {data.report?.summary ?? "이 기준일 리포트가 아직 없어요."}
-          </p>
-          {data.report && data.report.keywords.length > 0 && (
-            <div className="mt-5 flex flex-wrap gap-2">
-              {data.report.keywords.map((k) => (
-                <Keyword key={k} dark>
-                  {k}
-                </Keyword>
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="rounded-2xl bg-white p-5 text-ink">
-          <p className="text-xs text-muted">참고 신호</p>
-          <div className="mt-2">
-            <SignalChip signal={signal} size="lg" />
-          </div>
-          {signal === "held" && lean && (
-            <p className="mt-3 text-sm">
-              모델은 <b>{lean.label}</b> 쪽으로 기울었지만({formatProb(lean.prob)}) 확신이 부족해요.
-            </p>
-          )}
-          <div className="mt-4">
-            <div className="mb-1.5 flex justify-between text-xs text-muted">
-              <span>확신도 {formatProb(conf)}</span>
-              <span>기준 {formatProb(CONFIDENCE_THRESHOLD)}</span>
-            </div>
-            <div className="relative h-2 rounded-full bg-page">
-              <div className={`h-full rounded-full ${signal === "held" ? "bg-amber-400" : "bg-accent"}`} style={{ width: `${Math.round((conf ?? 0) * 100)}%` }} />
-              <div className="absolute -top-1 h-4 w-0.5 bg-ink" style={{ left: `${CONFIDENCE_THRESHOLD * 100}%` }} />
-            </div>
-          </div>
-          <p className="mt-4 text-xs leading-relaxed text-muted">
-            {signal === "held"
-              ? "신호들이 서로 엇갈려 결론을 내리지 않았어요. 아래 근거와 주의할 점을 함께 보세요."
-              : signal === "none"
-                ? "이 기준일에는 참고 의견이 없어요."
-                : "확신도가 기준을 넘은 모델 의견이에요."}
-          </p>
-        </div>
+    <section className="flex flex-col items-center gap-6 rounded-[28px] border-2 border-ink bg-desk px-5 pt-6 md:flex-row md:items-end md:gap-8 md:px-9 md:pt-8">
+      <div className="flex shrink-0 flex-col items-center">
+        <Choki mood={mood} size={170} label={`${SIGNAL_LABEL[signal]} 표정의 촉이`} className="md:h-[190px] md:w-[190px]" />
+        <div className="-mt-6 h-6 w-[210px] rounded-t-lg bg-desk-soft md:w-[230px]" aria-hidden />
       </div>
+      <Bubble className="mb-6 w-full min-w-0 md:mb-8 md:flex-1">
+        <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
+          <NewsTag />
+          {data.stock.name} · 오늘의 한 줄
+        </p>
+        <h2 className="mt-3 font-display text-[24px] leading-snug md:text-[30px]">
+          {data.report?.summary ?? "이 기준일 리포트가 아직 없어요."}
+        </h2>
+        {data.report && data.report.keywords.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {data.report.keywords.map((k) => (
+              <Keyword key={k}>{k}</Keyword>
+            ))}
+          </div>
+        )}
+        <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-4 border-t border-dashed border-line pt-4">
+          <div className="min-w-0">
+            <SignalChip signal={signal} size="lg" />
+            <p className="mt-2 text-sm text-muted">
+              {signal === "held" && lean
+                ? `${lean.label} 쪽으로 ${formatProb(lean.prob)} 기울었지만 확신이 부족해서 판단을 보류했어요.`
+                : signal === "none"
+                  ? "이 기준일에는 참고 의견이 없어요."
+                  : "확신이 기준을 넘은 판단 모델의 의견이에요."}
+            </p>
+          </div>
+          <div className="min-w-[220px] flex-1">
+            <div className="mb-1.5 flex justify-between text-xs text-muted">
+              <span>촉이의 확신 {formatProb(conf)}</span>
+              <span>결론은 {formatProb(CONFIDENCE_THRESHOLD)}부터</span>
+            </div>
+            <div className="relative h-3.5 rounded-full border-2 border-ink bg-[#eeeeea]">
+              <div
+                className={`h-full rounded-full ${signal === "held" ? "bg-[#f2b536]" : "bg-accent"}`}
+                style={{ width: `${Math.round((conf ?? 0) * 100)}%` }}
+              />
+              <div className="absolute -top-1.5 h-5 w-[3px] bg-ink" style={{ left: `${CONFIDENCE_THRESHOLD * 100}%` }} />
+            </div>
+          </div>
+        </div>
+      </Bubble>
     </section>
   );
 }
@@ -214,11 +218,11 @@ function SignalTiles({ data }: { data: StockPageData }) {
       : { title: "공시 위험", reading: readFilings(get("filing_negative")?.probabilities.yes), missing: "최근 30일 공시가 없어요" },
   ];
   return (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
       {tiles.map((t) => (
-        <div key={t.title} className={`rounded-2xl p-4 md:p-5 ${t.reading ? TONE_BG[t.reading.tone] : "bg-page"}`}>
+        <div key={t.title} className={`rounded-2xl border-2 border-ink p-4 md:p-5 ${t.reading ? TONE_BG[t.reading.tone] : "bg-white"}`}>
           <p className="text-xs font-medium text-muted">{t.title}</p>
-          <p className={`mt-1 text-xl font-bold md:text-2xl ${t.reading ? TONE_TEXT[t.reading.tone] : "text-muted"}`}>
+          <p className={`mt-1 break-keep font-display text-[22px] leading-tight md:text-[26px] ${t.reading ? TONE_TEXT[t.reading.tone] : "text-muted"}`}>
             {t.reading?.label ?? "-"}
           </p>
           <p className="mt-1.5 text-xs leading-relaxed text-ink/70">{t.reading?.note ?? t.missing}</p>
@@ -239,7 +243,7 @@ function Metrics({ data }: { data: StockPageData }) {
 
   return (
     <Card>
-      <h3 className="mb-4 font-bold">주요 지표</h3>
+      <h3 className="mb-4 font-display text-xl">주요 지표</h3>
       <dl className="space-y-5">
         <div>
           <dt className="text-xs text-muted">이동평균선과의 거리</dt>

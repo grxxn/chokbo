@@ -7,7 +7,7 @@ const VISIBLE = 5;
 
 export function Feeds({ data }: { data: StockPageData }) {
   return (
-    <div className={`grid gap-4 ${data.stock.kind === "etf" ? "" : "lg:grid-cols-2"}`}>
+    <div className={`grid gap-5 ${data.stock.kind === "etf" ? "" : "lg:grid-cols-2"}`}>
       <FeedCard
         title="뉴스"
         source="Google 뉴스 · 최근 7일"
@@ -55,8 +55,8 @@ function FeedCard({ title, source, empty, items }: { title: string; source: stri
   return (
     <Card>
       <div className="mb-2 flex items-baseline justify-between">
-        <h3 className="font-bold">
-          {title} <span className="text-sm font-normal text-muted">{items.length}건</span>
+        <h3 className="font-display text-xl">
+          {title} <span className="font-sans text-sm font-normal text-muted">{items.length}건</span>
         </h3>
         <span className="text-xs text-muted">{source}</span>
       </div>
@@ -67,7 +67,7 @@ function FeedCard({ title, source, empty, items }: { title: string; source: stri
           <ul>{head.map((it) => <FeedRow key={it.key} it={it} />)}</ul>
           {rest.length > 0 && (
             <details className="group">
-              <summary className="cursor-pointer select-none pt-3 text-sm text-accent">
+              <summary className="cursor-pointer select-none pt-3 text-sm font-bold text-news">
                 <span className="group-open:hidden">{rest.length}건 더 보기</span>
                 <span className="hidden group-open:inline">접기</span>
               </summary>
@@ -82,11 +82,11 @@ function FeedCard({ title, source, empty, items }: { title: string; source: stri
 
 function FeedRow({ it }: { it: Item }) {
   return (
-    <li className="border-b border-line/50 py-3 last:border-0">
+    <li className="border-b border-dashed border-line py-3 last:border-0">
       <a href={it.href} target="_blank" rel="noopener noreferrer" className="flex gap-3">
         <span className={`mt-2 h-2 w-2 shrink-0 rounded-full ${it.mark?.dot ?? "bg-gray-200"}`} aria-hidden />
         <span className="min-w-0 flex-1">
-          <span className="block text-[15px] leading-snug hover:text-accent hover:underline">{it.title}</span>
+          <span className="block text-[15px] leading-snug hover:text-news hover:underline">{it.title}</span>
           <span className="mt-1 flex gap-2 text-xs text-muted tabular-nums">
             {it.date}
             {it.mark && <span>· {it.mark.label}</span>}

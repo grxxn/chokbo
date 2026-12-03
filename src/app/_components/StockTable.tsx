@@ -41,22 +41,22 @@ export function StockTable({ stocks }: { stocks: StockOverview[] }) {
         ))}
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[560px] text-sm">
+        <table className="w-full min-w-[600px] text-sm">
           <thead>
             <tr className="border-b border-line text-left text-xs text-muted">
               <th className="py-2 pr-3 font-normal">종목</th>
               <th className="py-2 pr-3 text-right font-normal">종가</th>
               <th className="py-2 pr-3 text-right font-normal">전일 대비</th>
               <th className="py-2 pr-3 font-normal">추세</th>
-              <th className="py-2 pr-3 font-normal">참고 신호</th>
-              <th className="hidden py-2 font-normal xl:table-cell">한 줄 요약</th>
+              <th className="py-2 pr-3 font-normal">촉이 의견</th>
+              <th className="hidden py-2 font-normal xl:table-cell">촉이 한 줄</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((s) => (
-              <tr key={s.code} className="group border-b border-line/50 last:border-0 hover:bg-page/70">
+              <tr key={s.code} className="group border-b border-dashed border-line last:border-0 hover:bg-page">
                 <td className="py-3 pr-3">
-                  <Link href={`/stocks/${s.code}`} className="font-medium group-hover:text-accent">
+                  <Link href={`/stocks/${s.code}`} className="font-bold group-hover:text-news">
                     {s.name}
                     <span className="ml-1.5 text-xs font-normal text-muted tabular-nums">{s.code}</span>
                   </Link>
