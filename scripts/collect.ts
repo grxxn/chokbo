@@ -7,6 +7,8 @@
  *   pnpm collect dart         OpenDART 회사 고유번호 → stocks.dart_corp_code
  *   pnpm collect filings      tracked 종목 공시 (처음이면 90일치)
  *   pnpm collect news         tracked 종목 최근 7일 뉴스 헤드라인 (Google 뉴스 RSS)
+ *   pnpm collect decisions [--force] [코드...]
+ *                             tracked(또는 지정한) 종목을 Jev 로 판단. 같은 기준일은 --force 일 때만 다시 호출
  *   pnpm collect all          위 순서대로 전부
  * 배치 엔드포인트(8단계)가 생기면 같은 함수를 재사용한다.
  */
@@ -15,16 +17,19 @@ import {
   collectNews,
   collectPrices,
   computeIndicators,
+  runDecisions,
   selectTopByMarketCap,
   syncDartCorpCodes,
   syncListedStocks,
 } from "@/lib/collect";
+import { createJevEngine } from "@/lib/decisions/jev";
 import { createAdminClient } from "@/lib/supabase/server";
 
 const log = (msg: string) => console.log(msg);
 
 async function main() {
-  const [cmd, arg] = process.argv.slice(2);
+  const [cmd, ...rest] = process.argv.slice(2);
+  const arg = rest[0];
   const db = createAdminClient();
 
   switch (cmd) {
@@ -49,6 +54,11 @@ async function main() {
     case "news":
       await collectNews(db, {}, log);
       break;
+    case "decisions": {
+      const codes = rest.filter((a) => !a.startsWith("--"));
+      await runDecisions(db, createJevEngine(), { codes, force: rest.includes("--force") }, log);
+      break;
+    }
     case "all":
       await syncListedStocks(db, log);
       await selectTopByMarketCap(db, 30, log);
@@ -57,9 +67,10 @@ async function main() {
       await syncDartCorpCodes(db, log);
       await collectFilings(db, {}, log);
       await collectNews(db, {}, log);
+      await runDecisions(db, createJevEngine(), {}, log);
       break;
     default:
-      console.error("usage: pnpm collect <stocks|top [n]|prices|indicators|dart|filings|news|all>");
+      console.error("usage: pnpm collect <stocks|top [n]|prices|indicators|dart|filings|news|decisions|all>");
       process.exit(1);
   }
 }

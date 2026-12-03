@@ -9,6 +9,7 @@ import {
   toPriceRow,
   type StockRow,
 } from "@/lib/datagokr/parse";
+import type { DecisionEngine, DecisionInput } from "@/lib/decisions/types";
 import { buildIndicatorRow, type DailyBar } from "@/lib/indicators";
 import { fetchGoogleNews } from "@/lib/news/client";
 import { kstDate, toNewsRows } from "@/lib/news/parse";
@@ -239,3 +240,110 @@ export async function collectNews(db: SupabaseClient, opts: { codes?: string[] }
   return { stocks: stocks.length, rows: total };
 }
 
+/** 판단에 넣을 최근 공시 기간(달력 일수)과 최대 건수 */
+export const DECISION_FILING_DAYS = 30;
+export const DECISION_MAX_FILINGS = 20;
+/** 판단에 넣을 최근 뉴스 기간(달력 일수)과 최대 건수 */
+export const DECISION_NEWS_DAYS = 7;
+export const DECISION_MAX_HEADLINES = 20;
+
+/**
+ * 판단 입력. 기준일(지표 날짜)까지의 공시·뉴스만 쓴다.
+ * 기준일 이후 정보가 섞이면 백테스트(신호일 이후 수익률)가 미래 정보를 본 셈이 된다.
+ */
+async function loadDecisionInput(db: SupabaseClient, s: TrackedStock): Promise<DecisionInput | null> {
+  const ind = await db
+    .from("indicators")
+    .select("date, jev_input_text")
+    .eq("code", s.code)
+    .order("date", { ascending: false })
+    .limit(1);
+  if (ind.error) throw new Error(`load indicators ${s.code}: ${ind.error.message}`);
+  const latest = ind.data[0] as { date: string; jev_input_text: string[] } | undefined;
+  if (!latest) return null;
+
+  const filings = await db
+    .from("filings")
+    .select("rcept_no, title")
+    .eq("code", s.code)
+    .gte("date", addDays(latest.date, -DECISION_FILING_DAYS))
+    .lte("date", latest.date)
+    .order("date", { ascending: false })
+    .limit(DECISION_MAX_FILINGS);
+  if (filings.error) throw new Error(`load filings ${s.code}: ${filings.error.message}`);
+
+  const news = await db
+    .from("news")
+    .select("id, title")
+    .eq("code", s.code)
+    .gte("date", addDays(latest.date, -DECISION_NEWS_DAYS))
+    .lte("date", latest.date)
+    .order("published_at", { ascending: false })
+    .limit(DECISION_MAX_HEADLINES);
+  if (news.error) throw new Error(`load news ${s.code}: ${news.error.message}`);
+
+  return {
+    code: s.code,
+    name: s.name,
+    date: latest.date,
+    indicators: latest.jev_input_text,
+    filings: filings.data.map((f) => ({ id: f.rcept_no as string, title: f.title as string })),
+    headlines: news.data.map((n) => ({ id: String(n.id), title: n.title as string })),
+  };
+}
+
+/**
+ * tracked 종목마다 판단 엔진을 한 번 호출해 jev_decisions 에 저장하고,
+ * 항목별 판정(공시 악재 확률, 뉴스 긍정 확률)을 filings·news 에 적는다.
+ * 같은 기준일에 이미 판단이 있으면 건너뛴다 (force 로 다시 호출).
+ */
+export async function runDecisions(
+  db: SupabaseClient,
+  engine: DecisionEngine,
+  opts: { codes?: string[]; force?: boolean } = {},
+  log: Log = noop,
+) {
+  const stocks = await trackedStocks(db, opts.codes);
+  let decided = 0;
+
+  for (const s of stocks) {
+    const input = await loadDecisionInput(db, s);
+    if (!input) {
+      log(`  ${s.code} ${s.name}: 지표 없음, 건너뜀`);
+      continue;
+    }
+    if (!opts.force) {
+      const done = await db
+        .from("jev_decisions")
+        .select("question_key", { count: "exact", head: true })
+        .eq("code", s.code)
+        .eq("date", input.date);
+      if (done.error) throw new Error(`check decisions ${s.code}: ${done.error.message}`);
+      if ((done.count ?? 0) > 0) {
+        log(`  ${s.code} ${s.name} ${input.date}: 이미 판단함`);
+        continue;
+      }
+    }
+
+    const result = await engine.decide(input);
+    await upsertChunks(db, "jev_decisions", result.rows, "code,date,question_key");
+
+    const updates = [
+      ...[...result.filingNegative].map(([id, p]) =>
+        db.from("filings").update({ jev_is_negative_prob: p }).eq("rcept_no", id),
+      ),
+      ...[...result.headlinePositive].map(([id, p]) => db.from("news").update({ jev_positive_prob: p }).eq("id", Number(id))),
+    ];
+    for (const r of await Promise.all(updates)) {
+      if (r.error) throw new Error(`update item probabilities ${s.code}: ${r.error.message}`);
+    }
+
+    decided++;
+    const summary = result.rows
+      .map((r) => `${r.question_key}=${r.answer ?? r.probabilities.yes?.toFixed(2)}(${r.confidence?.toFixed(2)})`)
+      .join(" ");
+    log(`  ${s.code} ${s.name} ${input.date} [${result.rows[0]?.latency_ms}ms]: ${summary}`);
+  }
+  log(`decisions: ${decided}개 종목 판단 (${engine.name})`);
+  return { decided };
+}
