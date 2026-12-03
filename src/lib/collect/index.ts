@@ -9,12 +9,24 @@ import {
   toPriceRow,
   type StockRow,
 } from "@/lib/datagokr/parse";
+import { isHeld } from "@/lib/decisions/questions";
 import type { DecisionEngine, DecisionInput } from "@/lib/decisions/types";
 import { buildIndicatorRow, type DailyBar } from "@/lib/indicators";
 import { fetchGoogleNews } from "@/lib/news/client";
 import { kstDate, toNewsRows } from "@/lib/news/parse";
 import { fetchCorpCodes, fetchFilings } from "@/lib/opendart/client";
 import { isNoiseFiling, toFilingRow } from "@/lib/opendart/parse";
+import type { ReportUsage, ReportWriter } from "@/lib/reports/claude";
+import {
+  MARKET_SYSTEM,
+  STOCK_SYSTEM,
+  marketUserMessage,
+  stockUserMessage,
+  toReportRow,
+  type DecisionSummary,
+  type MarketReportInput,
+  type StockReportInput,
+} from "@/lib/reports/prompt";
 
 type Log = (msg: string) => void;
 const noop: Log = () => {};
@@ -346,4 +358,170 @@ export async function runDecisions(
   }
   log(`decisions: ${decided}개 종목 판단 (${engine.name})`);
   return { decided };
+}
+
+/** 리포트 모델 요금 (100만 토큰당 달러, claude-opus-5-5). 로그용 추정치 */
+const REPORT_PRICE_PER_MTOK = { input: 4, output: 20 };
+
+type DecisionKey = keyof StockReportInput["decisions"];
+
+async function loadStockReportInput(db: SupabaseClient, s: TrackedStock): Promise<StockReportInput | null> {
+  const ind = await db
+    .from("indicators")
+    .select("date, jev_input_text")
+    .eq("code", s.code)
+    .order("date", { ascending: false })
+    .limit(1);
+  if (ind.error) throw new Error(`load indicators ${s.code}: ${ind.error.message}`);
+  const latest = ind.data[0] as { date: string; jev_input_text: string[] } | undefined;
+  if (!latest) return null;
+  const date = latest.date;
+
+  const [prices, decisions, filings, news] = await Promise.all([
+    db.from("daily_prices").select("close").eq("code", s.code).lte("date", date).order("date", { ascending: false }).limit(2),
+    db.from("jev_decisions").select("question_key, answer, probabilities, confidence").eq("code", s.code).eq("date", date),
+    db
+      .from("filings")
+      .select("date, title, jev_is_negative_prob")
+      .eq("code", s.code)
+      .gte("date", addDays(date, -DECISION_FILING_DAYS))
+      .lte("date", date)
+      .order("date", { ascending: false })
+      .limit(DECISION_MAX_FILINGS),
+    db
+      .from("news")
+      .select("title, jev_positive_prob")
+      .eq("code", s.code)
+      .gte("date", addDays(date, -DECISION_NEWS_DAYS))
+      .lte("date", date)
+      .order("published_at", { ascending: false })
+      .limit(DECISION_MAX_HEADLINES),
+  ]);
+  for (const r of [prices, decisions, filings, news]) {
+    if (r.error) throw new Error(`load report input ${s.code}: ${r.error.message}`);
+  }
+  if (!decisions.data?.length) return null; // 판단이 없으면 리포트도 쓰지 않는다
+
+  const closes = (prices.data ?? []).map((p) => Number(p.close));
+  const byKey: StockReportInput["decisions"] = {};
+  for (const d of decisions.data) {
+    byKey[d.question_key as DecisionKey] = {
+      answer: d.answer,
+      probabilities: d.probabilities,
+      confidence: d.confidence === null ? null : Number(d.confidence),
+    } satisfies DecisionSummary;
+  }
+  const num = (x: unknown) => (x === null || x === undefined ? null : Number(x));
+
+  return {
+    code: s.code,
+    name: s.name,
+    date,
+    close: closes[0],
+    change: closes.length === 2 && closes[1] > 0 ? closes[0] / closes[1] - 1 : null,
+    indicators: latest.jev_input_text,
+    decisions: byKey,
+    held: isHeld(byKey.opinion?.confidence ?? null),
+    filings: (filings.data ?? []).map((f) => ({ title: f.title, date: f.date, negativeProb: num(f.jev_is_negative_prob) })),
+    headlines: (news.data ?? []).map((n) => ({ title: n.title, positiveProb: num(n.jev_positive_prob) })),
+  };
+}
+
+async function reportExists(db: SupabaseClient, scope: string, date: string) {
+  const { count, error } = await db
+    .from("reports")
+    .select("scope", { count: "exact", head: true })
+    .eq("scope", scope)
+    .eq("date", date);
+  if (error) throw new Error(`check report ${scope}: ${error.message}`);
+  return (count ?? 0) > 0;
+}
+
+/**
+ * tracked 종목마다 Claude 리포트를 쓰고, 그 요약을 모아 시장 리포트(scope = 'market')를 쓴다.
+ * 같은 기준일에 이미 리포트가 있으면 건너뛴다 (force 로 다시 작성).
+ */
+export async function runReports(
+  db: SupabaseClient,
+  writer: ReportWriter,
+  opts: { codes?: string[]; force?: boolean; market?: boolean } = {},
+  log: Log = noop,
+) {
+  const stocks = await trackedStocks(db, opts.codes);
+  const usage: ReportUsage = { inputTokens: 0, outputTokens: 0 };
+  const addUsage = (u: ReportUsage) => {
+    usage.inputTokens += u.inputTokens;
+    usage.outputTokens += u.outputTokens;
+  };
+  const inputs: StockReportInput[] = [];
+  let written = 0;
+
+  for (const s of stocks) {
+    const input = await loadStockReportInput(db, s);
+    if (!input) {
+      log(`  ${s.code} ${s.name}: 판단 없음, 건너뜀`);
+      continue;
+    }
+    inputs.push(input);
+    if (!opts.force && (await reportExists(db, s.code, input.date))) {
+      log(`  ${s.code} ${s.name} ${input.date}: 이미 작성함`);
+      continue;
+    }
+    const started = Date.now();
+    const res = await writer.write(STOCK_SYSTEM, stockUserMessage(input));
+    addUsage(res.usage);
+    const row = toReportRow(s.code, input.date, res.output, res.model);
+    const { error } = await db.from("reports").upsert(row, { onConflict: "scope,date" });
+    if (error) throw new Error(`upsert report ${s.code}: ${error.message}`);
+    written++;
+    log(`  ${s.code} ${s.name} ${input.date} [${Date.now() - started}ms]: ${row.summary}`);
+  }
+
+  // 시장 리포트: 가장 많은 종목이 공유하는 기준일로 쓴다
+  if (opts.market !== false && inputs.length > 0) {
+    const counts = new Map<string, number>();
+    for (const i of inputs) counts.set(i.date, (counts.get(i.date) ?? 0) + 1);
+    const date = [...counts].sort((a, b) => b[1] - a[1] || b[0].localeCompare(a[0]))[0][0];
+
+    if (!opts.force && (await reportExists(db, "market", date))) {
+      log(`  market ${date}: 이미 작성함`);
+    } else {
+      const sameDay = inputs.filter((i) => i.date === date);
+      const { data, error } = await db
+        .from("reports")
+        .select("scope, summary")
+        .eq("date", date)
+        .in(
+          "scope",
+          sameDay.map((i) => i.code),
+        );
+      if (error) throw new Error(`load stock reports: ${error.message}`);
+      const summaries = new Map((data ?? []).map((r) => [r.scope as string, r.summary as string]));
+      const market: MarketReportInput = {
+        date,
+        stocks: sameDay.map((i) => ({
+          name: i.name,
+          change: i.change,
+          trend: i.decisions.trend?.answer ?? null,
+          opinion: i.decisions.opinion?.answer ?? null,
+          held: i.held,
+          summary: summaries.get(i.code) ?? null,
+        })),
+      };
+      const res = await writer.write(MARKET_SYSTEM, marketUserMessage(market));
+      addUsage(res.usage);
+      const row = toReportRow("market", date, res.output, res.model);
+      const up = await db.from("reports").upsert(row, { onConflict: "scope,date" });
+      if (up.error) throw new Error(`upsert market report: ${up.error.message}`);
+      written++;
+      log(`  market ${date}: ${row.summary} [${row.keywords.join(", ")}]`);
+    }
+  }
+
+  const cost =
+    (usage.inputTokens * REPORT_PRICE_PER_MTOK.input + usage.outputTokens * REPORT_PRICE_PER_MTOK.output) / 1_000_000;
+  log(
+    `reports: ${written}건 작성, 입력 ${usage.inputTokens.toLocaleString()} / 출력 ${usage.outputTokens.toLocaleString()} 토큰 (약 $${cost.toFixed(3)})`,
+  );
+  return { written, usage, cost };
 }

@@ -9,6 +9,8 @@
  *   pnpm collect news         tracked 종목 최근 7일 뉴스 헤드라인 (Google 뉴스 RSS)
  *   pnpm collect decisions [--force] [코드...]
  *                             tracked(또는 지정한) 종목을 Jev 로 판단. 같은 기준일은 --force 일 때만 다시 호출
+ *   pnpm collect reports [--force] [--no-market] [코드...]
+ *                             종목별 Claude 리포트 + 시장 리포트. 같은 기준일은 --force 일 때만 다시 작성
  *   pnpm collect all          위 순서대로 전부
  * 배치 엔드포인트(8단계)가 생기면 같은 함수를 재사용한다.
  */
@@ -18,11 +20,13 @@ import {
   collectPrices,
   computeIndicators,
   runDecisions,
+  runReports,
   selectTopByMarketCap,
   syncDartCorpCodes,
   syncListedStocks,
 } from "@/lib/collect";
 import { createJevEngine } from "@/lib/decisions/jev";
+import { createClaudeWriter } from "@/lib/reports/claude";
 import { createAdminClient } from "@/lib/supabase/server";
 
 const log = (msg: string) => console.log(msg);
@@ -59,6 +63,16 @@ async function main() {
       await runDecisions(db, createJevEngine(), { codes, force: rest.includes("--force") }, log);
       break;
     }
+    case "reports": {
+      const codes = rest.filter((a) => !a.startsWith("--"));
+      await runReports(
+        db,
+        createClaudeWriter(),
+        { codes, force: rest.includes("--force"), market: !rest.includes("--no-market") },
+        log,
+      );
+      break;
+    }
     case "all":
       await syncListedStocks(db, log);
       await selectTopByMarketCap(db, 30, log);
@@ -68,9 +82,10 @@ async function main() {
       await collectFilings(db, {}, log);
       await collectNews(db, {}, log);
       await runDecisions(db, createJevEngine(), {}, log);
+      await runReports(db, createClaudeWriter(), {}, log);
       break;
     default:
-      console.error("usage: pnpm collect <stocks|top [n]|prices|indicators|dart|filings|news|decisions|all>");
+      console.error("usage: pnpm collect <stocks|top [n]|prices|indicators|dart|filings|news|decisions|reports|all>");
       process.exit(1);
   }
 }
