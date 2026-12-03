@@ -2,6 +2,7 @@
  * 로컬에서 수집 작업 실행:
  *   pnpm collect stocks       KRX 상장종목 전체 → stocks
  *   pnpm collect top [n]      시가총액 상위 n개(기본 30) → tracked
+ *   pnpm collect etfs [n]     해외주식 ETF 지수별 1개씩 순자산총액 상위 n개(기본 10) → tracked
  *   pnpm collect prices       tracked 종목 일봉 수집 (처음이면 약 1년치)
  *   pnpm collect indicators   tracked 종목 최신 지표 계산
  *   pnpm collect dart         OpenDART 회사 고유번호 → stocks.dart_corp_code
@@ -22,6 +23,7 @@ import {
   runDecisions,
   runReports,
   selectTopByMarketCap,
+  selectTopEtfs,
   syncDartCorpCodes,
   syncListedStocks,
 } from "@/lib/collect";
@@ -42,6 +44,9 @@ async function main() {
       break;
     case "top":
       await selectTopByMarketCap(db, arg ? Number(arg) : 30, log);
+      break;
+    case "etfs":
+      await selectTopEtfs(db, arg ? Number(arg) : 10, log);
       break;
     case "prices":
       await collectPrices(db, {}, log);
@@ -76,6 +81,7 @@ async function main() {
     case "all":
       await syncListedStocks(db, log);
       await selectTopByMarketCap(db, 30, log);
+      await selectTopEtfs(db, 10, log);
       await collectPrices(db, {}, log);
       await computeIndicators(db, {}, log);
       await syncDartCorpCodes(db, log);
@@ -85,7 +91,7 @@ async function main() {
       await runReports(db, createClaudeWriter(), {}, log);
       break;
     default:
-      console.error("usage: pnpm collect <stocks|top [n]|prices|indicators|dart|filings|news|decisions|reports|all>");
+      console.error("usage: pnpm collect <stocks|top [n]|etfs [n]|prices|indicators|dart|filings|news|decisions|reports|all>");
       process.exit(1);
   }
 }

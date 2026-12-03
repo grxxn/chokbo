@@ -47,7 +47,12 @@ const filingKey = (id: string) => `filing_${id}`;
 const headlineKey = (id: string) => `headline_${id}`;
 
 export function buildRequest(input: DecisionInput): SystemOneRequest {
-  const state: SystemOneRequest["state"] = { stock: input.name, indicators: input.indicators };
+  // ETF 는 개별 회사가 아니라 따라가는 지수·시장이 뉴스의 주인공이다
+  const stock = input.etf
+    ? `${input.name} (ETF${input.etf.underlying ? `, tracks ${input.etf.underlying}` : ""})`
+    : input.name;
+  const subject = input.etf ? "the market this ETF tracks" : "the company";
+  const state: SystemOneRequest["state"] = { stock, indicators: input.indicators };
   const questions: Record<string, Question> = {
     trend: {
       type: "choice",
@@ -93,12 +98,12 @@ export function buildRequest(input: DecisionInput): SystemOneRequest {
     state.headlines = Object.fromEntries(input.headlines.map((h) => [h.id, h.title]));
     questions.news_positive = {
       type: "noul",
-      instructions: "The overall tone of `headlines` is positive for the company.",
+      instructions: `The overall tone of \`headlines\` is positive for ${subject}.`,
     };
     for (const h of input.headlines) {
       questions[headlineKey(h.id)] = {
         type: "noul",
-        instructions: `The headline \`headlines["${h.id}"]\` is positive for the company.`,
+        instructions: `The headline \`headlines["${h.id}"]\` is positive for ${subject}.`,
       };
     }
   }

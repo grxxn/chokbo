@@ -6,11 +6,14 @@ import {
   type RawListedItem,
   type RawPriceItem,
 } from "./parse";
+import type { RawEtfItem } from "./etf";
 
 // V2 서비스 (구 /service/GetXxxService/getXxx 주소는 "등록되지 않은 서비스키" 오류를 낸다)
 const BASE = "https://apis.data.go.kr/1160100";
 export const PRICE_PATH = "GetStockSecuritiesInfoService_V2/getStockPriceInfo_V2";
 export const LISTED_PATH = "GetKrxListedInfoService_V2/getItemInfo_V2";
+/** 증권상품시세정보 ETF 시세. 공공데이터포털에서 별도로 활용신청해야 한다 */
+export const ETF_PRICE_PATH = "GetSecuritiesProductInfoService_V2/getETFPriceInfo_V2";
 
 const MAX_PAGE_SIZE = 1000;
 const MAX_PAGES = 50; // 안전장치
@@ -77,3 +80,4 @@ export function kstBasDt(offsetDays = 0, now = new Date()): string {
 
 export const fetchPrices = (params: Params) => fetchAll<RawPriceItem>(PRICE_PATH, params);
 export const fetchListed = (params: Params) => fetchAll<RawListedItem>(LISTED_PATH, params);
+export const fetchEtfPrices = (params: Params) => fetchAll<RawEtfItem>(ETF_PRICE_PATH, params);

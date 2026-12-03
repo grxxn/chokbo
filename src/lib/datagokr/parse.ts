@@ -114,7 +114,7 @@ export function parsePriceItem(item: RawPriceItem): ParsedPrice {
   };
 }
 
-export function toPriceRow(p: ParsedPrice): PriceRow {
+export function toPriceRow(p: Pick<ParsedPrice, "code" | "date" | "open" | "high" | "low" | "close" | "volume">): PriceRow {
   const { code, date, open, high, low, close, volume } = p;
   return { code, date, open, high, low, close, volume };
 }

@@ -93,3 +93,11 @@ describe("toReportRow", () => {
     });
   });
 });
+
+describe("ETF reports", () => {
+  it("marks ETFs and their underlying index in the payload", () => {
+    const p = payloadOf(stockUserMessage({ ...input, name: "TIGER 미국S&P500", code: "360750", etf: { underlying: "S&P 500" } }));
+    expect(p.stock).toEqual({ name: "TIGER 미국S&P500", code: "360750", type: "ETF", underlying: "S&P 500" });
+    expect(STOCK_SYSTEM).toContain("ETF");
+  });
+});

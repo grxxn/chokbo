@@ -1,6 +1,16 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { fetchListed, fetchPrices, findLatestBasDt, kstBasDt, LISTED_PATH, PRICE_PATH } from "@/lib/datagokr/client";
+import {
+  ETF_PRICE_PATH,
+  fetchEtfPrices,
+  fetchListed,
+  fetchPrices,
+  findLatestBasDt,
+  kstBasDt,
+  LISTED_PATH,
+  PRICE_PATH,
+} from "@/lib/datagokr/client";
+import { etfNewsTerms, parseEtfItem, pickTopEtfs } from "@/lib/datagokr/etf";
 import {
   parseListedItem,
   parsePriceItem,
@@ -71,7 +81,12 @@ export async function selectTopByMarketCap(db: SupabaseClient, n = 30, log: Log 
   await upsertChunks(db, "stocks", stockRows, "code");
 
   const codes = top.map((p) => p.code);
-  const reset = await db.from("stocks").update({ tracked: false }).eq("tracked", true).not("code", "in", `(${codes.join(",")})`);
+  const reset = await db
+    .from("stocks")
+    .update({ tracked: false })
+    .eq("tracked", true)
+    .eq("kind", "stock")
+    .not("code", "in", `(${codes.join(",")})`);
   if (reset.error) throw new Error(`reset tracked: ${reset.error.message}`);
   const set = await db.from("stocks").update({ tracked: true }).in("code", codes);
   if (set.error) throw new Error(`set tracked: ${set.error.message}`);
@@ -81,15 +96,54 @@ export async function selectTopByMarketCap(db: SupabaseClient, n = 30, log: Log 
   return { basDt, codes };
 }
 
+/** 최근 기준일 해외주식 ETF 중 순자산총액 상위 n개를 tracked 로 지정 (주식 tracked 는 건드리지 않는다) */
+export async function selectTopEtfs(db: SupabaseClient, n = 10, log: Log = noop) {
+  const basDt = await findLatestBasDt(ETF_PRICE_PATH);
+  const etfs = (await fetchEtfPrices({ basDt })).map(parseEtfItem);
+  const top = pickTopEtfs(etfs, n);
+  if (top.length === 0) throw new Error(`selectTopEtfs: no overseas stock ETFs on ${basDt}`);
+  if (top.every((e) => e.netAssets === null)) log("  (응답에 순자산총액이 없어 시가총액으로 골랐습니다)");
+
+  const rows = top.map((e) => ({
+    code: e.code,
+    name: e.name,
+    market: "KOSPI",
+    isin: e.isin,
+    kind: "etf",
+    underlying_index: e.underlying,
+  }));
+  await upsertChunks(db, "stocks", rows, "code");
+
+  const codes = top.map((e) => e.code);
+  const reset = await db
+    .from("stocks")
+    .update({ tracked: false })
+    .eq("tracked", true)
+    .eq("kind", "etf")
+    .not("code", "in", `(${codes.join(",")})`);
+  if (reset.error) throw new Error(`reset tracked etfs: ${reset.error.message}`);
+  const set = await db.from("stocks").update({ tracked: true }).in("code", codes);
+  if (set.error) throw new Error(`set tracked etfs: ${set.error.message}`);
+
+  const eok = (x: number) => `${Math.round(x / 1e8).toLocaleString()}억`;
+  log(`tracked ETF: 해외주식 ETF 상위 ${top.length}개 (기준일 ${basDt})`);
+  top.forEach((e, i) =>
+    log(`  ${String(i + 1).padStart(2)}. ${e.code} ${e.name} · 순자산 ${e.netAssets === null ? "-" : eok(e.netAssets)} · ${e.underlying ?? "기초지수 미상"}`),
+  );
+  return { basDt, codes };
+}
+
 interface TrackedStock {
   code: string;
   name: string;
   isin: string | null;
   dart_corp_code: string | null;
+  kind: "stock" | "etf";
+  underlying_index: string | null;
 }
 
 async function trackedStocks(db: SupabaseClient, codes?: string[]) {
-  let q = db.from("stocks").select("code, name, isin, dart_corp_code").order("code");
+  let q = db.from("stocks").select("code, name, isin, dart_corp_code, kind, underlying_index").order("code");
   q = codes?.length ? q.in("code", codes) : q.eq("tracked", true);
   const { data, error } = await q;
   if (error) throw new Error(`load tracked stocks: ${error.message}`);
@@ -120,10 +174,8 @@ export async function collectPrices(db: SupabaseClient, opts: { codes?: string[]
     }
 
     const params = s.isin ? { isinCd: s.isin, beginBasDt } : { likeSrtnCd: s.code, beginBasDt };
-    const rows = (await fetchPrices(params))
-      .map(parsePriceItem)
-      .filter((p) => p.code === s.code)
-      .map(toPriceRow);
+    const parsed = s.kind === "etf" ? (await fetchEtfPrices(params)).map(parseEtfItem) : (await fetchPrices(params)).map(parsePriceItem);
+    const rows = parsed.filter((p) => p.code === s.code).map(toPriceRow);
     await upsertChunks(db, "daily_prices", rows, "code,date");
     total += rows.length;
     log(`  ${s.code} ${s.name}: ${rows.length}일 저장 (${beginBasDt}~)`);
@@ -214,6 +266,7 @@ export async function collectFilings(db: SupabaseClient, opts: { codes?: string[
   let total = 0;
 
   for (const s of stocks) {
+    if (s.kind === "etf") continue; // ETF 는 기업 공시가 없다
     if (!s.dart_corp_code) {
       log(`  ${s.code} ${s.name}: dart_corp_code 없음, 건너뜀 (\`pnpm collect dart\` 먼저)`);
       continue;
@@ -241,8 +294,10 @@ export async function collectNews(db: SupabaseClient, opts: { codes?: string[] }
 
   for (const [i, s] of stocks.entries()) {
     if (i > 0) await sleep(NEWS_DELAY_MS);
-    const items = await fetchGoogleNews(s.name, NEWS_DAYS);
-    const rows = toNewsRows(s.code, s.name, items, NEWS_PER_STOCK, today);
+    // ETF 는 상품명 대신 따라가는 지수·시장 이름으로 찾는다
+    const terms = s.kind === "etf" ? etfNewsTerms(s.name, s.underlying_index) : undefined;
+    const items = await fetchGoogleNews(s.name, NEWS_DAYS, terms);
+    const rows = toNewsRows(s.code, s.name, items, NEWS_PER_STOCK, today, terms);
     const { error } = await db.from("news").upsert(rows, { onConflict: "code,url", ignoreDuplicates: true });
     if (error) throw new Error(`upsert news ${s.code}: ${error.message}`);
     total += rows.length;
@@ -301,6 +356,7 @@ async function loadDecisionInput(db: SupabaseClient, s: TrackedStock): Promise<D
     indicators: latest.jev_input_text,
     filings: filings.data.map((f) => ({ id: f.rcept_no as string, title: f.title as string })),
     headlines: news.data.map((n) => ({ id: String(n.id), title: n.title as string })),
+    ...(s.kind === "etf" ? { etf: { underlying: s.underlying_index } } : {}),
   };
 }
 
@@ -424,6 +480,7 @@ async function loadStockReportInput(db: SupabaseClient, s: TrackedStock): Promis
     held: isHeld(byKey.opinion?.confidence ?? null),
     filings: (filings.data ?? []).map((f) => ({ title: f.title, date: f.date, negativeProb: num(f.jev_is_negative_prob) })),
     headlines: (news.data ?? []).map((n) => ({ title: n.title, positiveProb: num(n.jev_positive_prob) })),
+    ...(s.kind === "etf" ? { etf: { underlying: s.underlying_index } } : {}),
   };
 }
 
@@ -477,16 +534,17 @@ export async function runReports(
     log(`  ${s.code} ${s.name} ${input.date} [${Date.now() - started}ms]: ${row.summary}`);
   }
 
-  // 시장 리포트: 가장 많은 종목이 공유하는 기준일로 쓴다
-  if (opts.market !== false && inputs.length > 0) {
+  // 시장 리포트: 국내 주식만으로, 가장 많은 종목이 공유하는 기준일로 쓴다 (해외 ETF 는 다른 시장이라 섞지 않는다)
+  const stockInputs = inputs.filter((i) => !i.etf);
+  if (opts.market !== false && stockInputs.length > 0) {
     const counts = new Map<string, number>();
-    for (const i of inputs) counts.set(i.date, (counts.get(i.date) ?? 0) + 1);
+    for (const i of stockInputs) counts.set(i.date, (counts.get(i.date) ?? 0) + 1);
     const date = [...counts].sort((a, b) => b[1] - a[1] || b[0].localeCompare(a[0]))[0][0];
 
     if (!opts.force && (await reportExists(db, "market", date))) {
       log(`  market ${date}: 이미 작성함`);
     } else {
-      const sameDay = inputs.filter((i) => i.date === date);
+      const sameDay = stockInputs.filter((i) => i.date === date);
       const { data, error } = await db
         .from("reports")
         .select("scope, summary")

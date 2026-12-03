@@ -71,8 +71,8 @@ export function newsTerms(name: string): string[] {
 }
 
 /** 종목 검색 쿼리. 이름 중 하나가 정확히 들어간 최근 기사만 */
-export function googleNewsQuery(name: string, days: number): string {
-  const terms = newsTerms(name).map((t) => `"${t}"`);
+export function googleNewsQuery(name: string, days: number, searchTerms: readonly string[] = newsTerms(name)): string {
+  const terms = searchTerms.map((t) => `"${t}"`);
   const q = terms.length === 1 ? terms[0] : `(${terms.join(" OR ")})`;
   return `${q} when:${days}d`;
 }
@@ -89,8 +89,14 @@ export function kstDate(iso: string): string {
  * - 같은 제목은 한 번만 (여러 언론사가 같은 보도자료를 옮긴 경우)
  * - 최신순 limit 개
  */
-export function toNewsRows(code: string, name: string, items: readonly NewsItem[], limit: number, today: string): NewsRow[] {
-  const terms = newsTerms(name);
+export function toNewsRows(
+  code: string,
+  name: string,
+  items: readonly NewsItem[],
+  limit: number,
+  today: string,
+  terms: readonly string[] = newsTerms(name),
+): NewsRow[] {
   const seen = new Set<string>();
   const rows: NewsRow[] = [];
   const sorted = [...items].sort((a, b) => (b.publishedAt ?? "").localeCompare(a.publishedAt ?? ""));

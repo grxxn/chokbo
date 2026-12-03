@@ -13,6 +13,8 @@ export interface DecisionInput {
   indicators: string[]; // 지표 문장 (indicators.jev_input_text)
   filings: { id: string; title: string }[]; // 최근 공시 (id = rcept_no)
   headlines: { id: string; title: string }[]; // 최근 뉴스 (id = news.id)
+  /** ETF 이면 기초지수명 (없으면 null). 주식이면 생략 */
+  etf?: { underlying: string | null };
 }
 
 /** public.jev_decisions 한 행 */

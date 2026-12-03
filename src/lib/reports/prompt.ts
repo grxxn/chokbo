@@ -33,6 +33,7 @@ export const STOCK_SYSTEM = `너는 개인 투자자를 위한 주식 참고 리
 - jev.trend: 가격 추세 판단, jev.volatility_risk: 단기 변동성 위험(1 매우 낮음 ~ 5 매우 높음)
 - jev.filing_negative: 최근 공시에 주주에게 불리한 내용이 있을 확률, jev.news_positive: 최근 헤드라인 분위기가 긍정적일 확률
 - filings[].negative_prob, headlines[].positive_prob: 항목별 판정 확률
+- stock.type 이 "ETF" 이면 국내에 상장된 해외주식 ETF 다. 회사가 아니라 stock.underlying(기초지수)이 따라가는 해외 시장을 설명하고, 기업 공시는 없다. 국내 ETF 가격에는 전날 밤 해외 시장 결과와 환율이 함께 반영된다는 점을 필요할 때 짚는다.
 
 ${COMMON_RULES}`;
 
@@ -63,6 +64,8 @@ export interface StockReportInput {
   held: boolean;
   filings: { title: string; date: string; negativeProb: number | null }[];
   headlines: { title: string; positiveProb: number | null }[];
+  /** ETF 이면 기초지수명 */
+  etf?: { underlying: string | null };
 }
 
 export interface MarketReportInput {
@@ -95,7 +98,9 @@ function decisionJson(d: DecisionSummary | undefined, extra: object = {}) {
 export function stockUserMessage(input: StockReportInput): string {
   const d = input.decisions;
   const payload = {
-    stock: { name: input.name, code: input.code },
+    stock: input.etf
+      ? { name: input.name, code: input.code, type: "ETF", underlying: input.etf.underlying }
+      : { name: input.name, code: input.code },
     date: input.date,
     price: { close: `${input.close.toLocaleString("ko-KR")}원`, change: pct(input.change) },
     indicators: input.indicators,

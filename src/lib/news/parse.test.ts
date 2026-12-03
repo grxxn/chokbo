@@ -77,3 +77,16 @@ describe("toNewsRows", () => {
     expect(rows[0]).toMatchObject({ date: "2026-12-02", published_at: null });
   });
 });
+
+describe("custom search terms", () => {
+  it("searches and filters by the given terms instead of the name", () => {
+    expect(googleNewsQuery("TIGER 미국S&P500", 7, ["S&P500", "S&P 500"])).toBe('("S&P500" OR "S&P 500") when:7d');
+    const items: NewsItem[] = [
+      { title: "S&P500 사상 최고치", url: "https://a", source: null, publishedAt: "2026-11-30T01:00:00Z" },
+      { title: "TIGER 미국S&P500 순자산 10조", url: "https://b", source: null, publishedAt: "2026-11-30T02:00:00Z" },
+      { title: "코스피 반등", url: "https://c", source: null, publishedAt: "2026-11-30T03:00:00Z" },
+    ];
+    const rows = toNewsRows("360750", "TIGER 미국S&P500", items, 10, "2026-11-30", ["S&P500", "S&P 500"]);
+    expect(rows.map((r) => r.url)).toEqual(["https://b", "https://a"]);
+  });
+});

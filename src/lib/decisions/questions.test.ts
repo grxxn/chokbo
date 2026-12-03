@@ -35,6 +35,14 @@ describe("buildRequest", () => {
     expect((req.questions.volatility_risk as { criteria: string[] }).criteria).toHaveLength(5);
   });
 
+  it("describes an ETF by the index it tracks and judges news for that market", () => {
+    const req = buildRequest({ ...input, name: "TIGER 미국S&P500", filings: [], etf: { underlying: "S&P 500" } });
+    expect(req.state.stock).toBe("TIGER 미국S&P500 (ETF, tracks S&P 500)");
+    expect(req.questions.news_positive).toMatchObject({ instructions: expect.stringContaining("the market this ETF tracks") });
+    expect(req.questions.headline_42).toMatchObject({ instructions: expect.stringContaining("the market this ETF tracks") });
+    expect(buildRequest({ ...input, etf: { underlying: null } }).state.stock).toBe("삼성전자 (ETF)");
+  });
+
   it("skips filing and news questions when there is nothing to judge", () => {
     const req = buildRequest({ ...input, filings: [], headlines: [] });
     expect(Object.keys(req.questions).sort()).toEqual(["opinion", "trend", "volatility_risk"]);
