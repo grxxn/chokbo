@@ -1,6 +1,6 @@
 import "server-only";
 import { strFromU8, unzipSync } from "fflate";
-import { OpenDartError, parseCorpCodeXml, parseFilingPage, type CorpCode, type RawFiling } from "./parse";
+import { OpenDartError, parseCorpCodeXml, parseFilingPage, parseIndustryCode, type CorpCode, type RawFiling } from "./parse";
 
 const BASE = "https://opendart.fss.or.kr/api";
 const PAGE_COUNT = 100; // list.json 최대
@@ -48,4 +48,11 @@ export async function fetchFilings(corpCode: string, bgnDe: string, endDe: strin
     if (pageNo >= page.totalPage) return out;
   }
   throw new Error(`list.json ${corpCode}: more than ${MAX_PAGES} pages; narrow the period`);
+}
+
+/** 회사 하나의 업종 코드 (기업개황 induty_code, KSIC) */
+export async function fetchIndustryCode(corpCode: string): Promise<string | null> {
+  const qs = new URLSearchParams({ crtfc_key: apiKey(), corp_code: corpCode });
+  const res = await fetch(`${BASE}/company.json?${qs}`, { cache: "no-store" });
+  return parseIndustryCode(await res.json());
 }

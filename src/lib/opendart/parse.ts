@@ -77,6 +77,15 @@ export function parseFilingPage(json: unknown): FilingPage {
  */
 const NOISE_REPORTS = [/소유상황보고서/, /대량보유상황보고서/];
 
+/** 기업개황(company.json)의 업종 코드. 없거나 형식이 다르면 null */
+export function parseIndustryCode(json: unknown): string | null {
+  const body = json as { status?: string; message?: string; induty_code?: string };
+  if (body.status === STATUS_NO_DATA) return null;
+  if (body.status !== "000") throw new OpenDartError(body.status ?? "?", body.message ?? "unknown error");
+  const code = body.induty_code?.trim() ?? "";
+  return /^[0-9]{1,5}$/.test(code) ? code : null;
+}
+
 export function isNoiseFiling(reportName: string): boolean {
   return NOISE_REPORTS.some((re) => re.test(reportName));
 }

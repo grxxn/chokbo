@@ -3,6 +3,7 @@ import {
   OpenDartError,
   isNoiseFiling,
   parseCorpCodeXml,
+  parseIndustryCode,
   parseFilingPage,
   toFilingRow,
   type RawFiling,
@@ -84,5 +85,17 @@ describe("filings", () => {
       title: "[기재정정]주요사항보고서(자기주식취득결정)",
       url: "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261201000371",
     });
+  });
+});
+
+describe("parseIndustryCode", () => {
+  it("reads induty_code from company.json", () => {
+    expect(parseIndustryCode({ status: "000", induty_code: "264" })).toBe("264");
+    expect(parseIndustryCode({ status: "000", induty_code: " 30121 " })).toBe("30121");
+  });
+  it("returns null when missing or malformed, and throws on API errors", () => {
+    expect(parseIndustryCode({ status: "013", message: "조회된 데이타가 없습니다." })).toBeNull();
+    expect(parseIndustryCode({ status: "000", induty_code: "" })).toBeNull();
+    expect(() => parseIndustryCode({ status: "020", message: "요청 제한을 초과하였습니다." })).toThrow("OpenDART 020");
   });
 });

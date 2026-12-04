@@ -13,6 +13,7 @@ import {
   selectTopByMarketCap,
   selectTopEtfs,
   syncDartCorpCodes,
+  syncIndustryCodes,
   syncListedStocks,
 } from "./index";
 
@@ -93,6 +94,8 @@ async function collect(db: SupabaseClient, log: Log) {
   await computeIndicators(db, {}, log);
   // 회사 고유번호 파일은 크고 거의 바뀌지 않으니, 비어 있는 종목이 있을 때만 받는다
   if (await needsDartSync(db)) await syncDartCorpCodes(db, log);
+  // 새로 상위권에 든 종목만 업종 코드가 비어 있다. 비어 있는 종목만 부르니 평소엔 조회 한 번으로 끝난다
+  await syncIndustryCodes(db, log);
   await collectFilings(db, {}, log);
   await collectNews(db, {}, log);
 }

@@ -10,6 +10,7 @@ import { runBacktest, type BacktestResult, type BacktestSignal, type HitRate } f
 import { sinceLastPriceBreak, type DailyBar } from "@/lib/indicators/compute";
 import { createReadClient } from "@/lib/supabase/server";
 import { changeOf, signalOf, type SignalKey } from "@/lib/view/format";
+import { sectorMoods, sectorOf, type SectorMood } from "@/lib/view/sector";
 
 /**
  * 화면용 조회. 데이터는 하루 한 번 배치로 바뀌므로 'use cache' 로 캐시하고,
@@ -80,6 +81,8 @@ export interface HomeData {
   etfDate: string | null;
   market: Report | null;
   stocks: StockOverview[];
+  /** 업종별 뉴스 분위기 (긍정적인 업종부터) */
+  sectors: SectorMood[];
 }
 
 /** 최신 지표 기준일 (모든 tracked 종목 중 가장 최근) */
@@ -102,12 +105,19 @@ export async function getHomeData(): Promise<HomeData> {
 
   const db = createReadClient();
   const [stocksRes, latest] = await Promise.all([
-    db.from("stocks").select("code, name, market, kind, underlying_index").eq("tracked", true),
+    db.from("stocks").select("code, name, market, kind, underlying_index, induty_code").eq("tracked", true),
     latestDate(db),
   ]);
   if (stocksRes.error) fail("load tracked stocks", stocksRes.error);
-  const stocks = stocksRes.data as { code: string; name: string; market: string; kind: "stock" | "etf"; underlying_index: string | null }[];
-  if (!latest || stocks.length === 0) return { date: latest, etfDate: null, market: null, stocks: [] };
+  const stocks = stocksRes.data as {
+    code: string;
+    name: string;
+    market: string;
+    kind: "stock" | "etf";
+    underlying_index: string | null;
+    induty_code: string | null;
+  }[];
+  if (!latest || stocks.length === 0) return { date: latest, etfDate: null, market: null, stocks: [], sectors: [] };
 
   const codes = stocks.map((s) => s.code);
   const since = addDays(latest, -14);
@@ -129,7 +139,7 @@ export async function getHomeData(): Promise<HomeData> {
       .from("jev_decisions")
       .select("code, date, question_key, answer, probabilities, confidence")
       .in("code", codes)
-      .in("question_key", ["opinion", "trend"])
+      .in("question_key", ["opinion", "trend", "news_positive"])
       .gte("date", oldest),
     db.from("reports").select("scope, date, summary").in("scope", codes).gte("date", oldest),
     db
@@ -163,6 +173,7 @@ export async function getHomeData(): Promise<HomeData> {
   const rowsOf = (key: string) => new Map(rows.filter((o) => o.question_key === key).map((o) => [o.code, o]));
   const opinionBy = rowsOf("opinion");
   const trendBy = rowsOf("trend");
+  const newsBy = rowsOf("news_positive");
   const summaryBy = new Map(
     (reports.data ?? []).filter((r) => onOwnDate(r.scope, r.date)).map((r) => [r.scope as string, r.summary as string]),
   );
@@ -193,6 +204,12 @@ export async function getHomeData(): Promise<HomeData> {
     etfDate: maxDate(overview.filter((s) => s.kind === "etf").map((s) => s.date)),
     market: market.data?.[0] ? toReport(market.data[0]) : null,
     stocks: overview,
+    sectors: sectorMoods(
+      stocks.map((s) => {
+        const yes = newsBy.get(s.code)?.probabilities?.yes;
+        return { code: s.code, name: s.name, sector: sectorOf(s), newsPositive: typeof yes === "number" ? yes : null };
+      }),
+    ),
   };
 }
 

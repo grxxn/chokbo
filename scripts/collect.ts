@@ -6,6 +6,7 @@
  *   pnpm collect prices       tracked 종목 일봉 수집 (처음이면 약 1년치)
  *   pnpm collect indicators   tracked 종목 최신 지표 계산
  *   pnpm collect dart         OpenDART 회사 고유번호 → stocks.dart_corp_code
+ *   pnpm collect industry     OpenDART 기업개황 업종 코드 → stocks.induty_code (비어 있는 tracked 주식만)
  *   pnpm collect filings      tracked 종목 공시 (처음이면 90일치)
  *   pnpm collect news         tracked 종목 최근 7일 뉴스 헤드라인 (Google 뉴스 RSS)
  *   pnpm collect decisions [--force] [코드...]
@@ -26,6 +27,7 @@ import {
   selectTopByMarketCap,
   selectTopEtfs,
   syncDartCorpCodes,
+  syncIndustryCodes,
   syncListedStocks,
 } from "@/lib/collect";
 import { runDaily } from "@/lib/collect/daily";
@@ -59,6 +61,9 @@ async function main() {
       break;
     case "dart":
       await syncDartCorpCodes(db, log);
+      break;
+    case "industry":
+      await syncIndustryCodes(db, log);
       break;
     case "filings":
       await collectFilings(db, {}, log);

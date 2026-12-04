@@ -24,7 +24,7 @@ import type { DecisionEngine, DecisionInput } from "@/lib/decisions/types";
 import { buildIndicatorRow, type DailyBar } from "@/lib/indicators";
 import { fetchGoogleNews } from "@/lib/news/client";
 import { kstDate, toNewsRows } from "@/lib/news/parse";
-import { fetchCorpCodes, fetchFilings } from "@/lib/opendart/client";
+import { fetchCorpCodes, fetchFilings, fetchIndustryCode } from "@/lib/opendart/client";
 import { isNoiseFiling, toFilingRow } from "@/lib/opendart/parse";
 import type { ReportUsage, ReportWriter } from "@/lib/reports/claude";
 import {
@@ -261,6 +261,32 @@ export async function syncDartCorpCodes(db: SupabaseClient, log: Log = noop) {
   const mapped = stocks.filter((s) => byStock.has(s.code)).length;
   log(`dart: 상장사 ${corps.length}곳 중 stocks ${mapped}/${stocks.length}개 매핑 (${rows.length}개 갱신)`);
   return { mapped, updated: rows.length };
+}
+
+/** tracked 주식 중 업종 코드가 비어 있는 종목만 OpenDART 기업개황에서 채운다 (업종은 거의 안 바뀐다) */
+export async function syncIndustryCodes(db: SupabaseClient, log: Log = noop) {
+  const { data, error } = await db
+    .from("stocks")
+    .select("code, name, dart_corp_code")
+    .eq("tracked", true)
+    .eq("kind", "stock")
+    .is("induty_code", null)
+    .not("dart_corp_code", "is", null)
+    .order("code");
+  if (error) throw new Error(`load stocks without industry: ${error.message}`);
+  let filled = 0;
+  for (const s of data as { code: string; name: string; dart_corp_code: string }[]) {
+    const code = await fetchIndustryCode(s.dart_corp_code);
+    if (!code) {
+      log(`  ${s.code} ${s.name}: 업종 코드 없음`);
+      continue;
+    }
+    const up = await db.from("stocks").update({ induty_code: code }).eq("code", s.code);
+    if (up.error) throw new Error(`update industry ${s.code}: ${up.error.message}`);
+    filled++;
+  }
+  log(`industry: ${data.length}개 중 ${filled}개 업종 코드 저장`);
+  return { filled };
 }
 
 /** tracked 종목의 공시 목록. 마지막 저장일부터 다시 받는다 (같은 접수번호는 덮어씀) */

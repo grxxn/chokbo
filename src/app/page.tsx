@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
 import { getHomeData, type HomeData, type StockOverview } from "@/lib/data/queries";
-import { formatChange, formatDateKo, formatPrice } from "@/lib/view/format";
+import { formatChange, formatDateKo, formatPrice, formatProb, readNews } from "@/lib/view/format";
+import type { SectorMood } from "@/lib/view/sector";
 import { Choki } from "./_components/Choki";
 import { StockSearch } from "./_components/StockSearch";
 import { BriefingTabs } from "./_components/BriefingTabs";
-import { Bubble, Change, Keyword, NewsTag, NoteCard, SectionTitle, SignalChip } from "./_components/ui";
+import { Bubble, Card, Change, Keyword, NewsTag, NoteCard, SectionTitle, SignalChip, TONE_TEXT } from "./_components/ui";
 
 export default function HomePage() {
   return (
@@ -54,6 +55,8 @@ async function Home() {
           </div>
         </section>
       )}
+
+      {data.sectors.length > 0 && <SectorMoods sectors={data.sectors} />}
 
       <section>
         <SectionTitle title="종목 브리핑" desc="촉이가 종목마다 오늘의 참고 의견을 붙였어요." />
@@ -190,6 +193,51 @@ function Headlines({ stocks }: { stocks: StockOverview[] }) {
           );
         })}
       </div>
+    </section>
+  );
+}
+
+/* ---------- 업종별 분위기 ---------- */
+
+const BAR_COLOR = { good: "bg-emerald-500", bad: "bg-rose-400", warn: "bg-[#f2b536]", neutral: "bg-gray-400" } as const;
+/** 업종 아래에 이름을 보여 줄 종목 수 */
+const SECTOR_NAMES = 4;
+
+function SectorMoods({ sectors }: { sectors: SectorMood[] }) {
+  return (
+    <section>
+      <SectionTitle
+        title="업종별 분위기"
+        desc="판단 모델(Jev)이 종목마다 최근 7일 뉴스가 긍정적인지 본 확률을 업종별로 평균 냈어요."
+        aside="가운데 선이 50%"
+      />
+      <Card>
+        <ul className="grid gap-x-10 gap-y-5 md:grid-cols-2">
+          {sectors.map((m) => {
+            const reading = readNews(m.positive)!;
+            const names = m.stocks.map((s) => s.name);
+            return (
+              <li key={m.sector}>
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="font-bold">{m.sector}</span>
+                  <span className={`shrink-0 text-sm font-bold tabular-nums ${TONE_TEXT[reading.tone]}`}>
+                    {reading.label} {formatProb(m.positive)}
+                  </span>
+                </div>
+                <div className="relative mt-1.5 h-3 rounded-full border-2 border-ink bg-[#eeeeea]">
+                  <div className={`h-full rounded-full ${BAR_COLOR[reading.tone]}`} style={{ width: `${Math.round(m.positive * 100)}%` }} />
+                  <div className="absolute -top-1 left-1/2 h-4 w-[2px] bg-ink/60" aria-hidden />
+                </div>
+                <p className="mt-1 truncate text-xs text-muted">
+                  {names.slice(0, SECTOR_NAMES).join(", ")}
+                  {names.length > SECTOR_NAMES && ` 외 ${names.length - SECTOR_NAMES}개`}
+                  {m.judged < m.stocks.length && ` · 뉴스 있는 ${m.judged}개 기준`}
+                </p>
+              </li>
+            );
+          })}
+        </ul>
+      </Card>
     </section>
   );
 }
