@@ -36,9 +36,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               <Link href="/" className="font-bold hover:text-news">
                 오늘의 소식
               </Link>
-              <span title="10단계에서 추가 예정" className="hidden cursor-default text-muted sm:inline">
-                백테스트 (준비 중)
-              </span>
+              <Link href="/backtest" className="hover:text-news">
+                촉이의 성적표
+              </Link>
             </nav>
           </div>
         </header>

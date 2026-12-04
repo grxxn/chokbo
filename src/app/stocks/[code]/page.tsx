@@ -21,6 +21,7 @@ import {
   vsAverage,
   type Reading,
 } from "@/lib/view/format";
+import { StockBacktest } from "../../_components/Backtest";
 import { RememberStock } from "../../_components/RememberStock";
 import { Choki, SIGNAL_MOOD } from "../../_components/Choki";
 import { Bubble, Card, Change, Keyword, NewsTag, NoteCard, SectionTitle, SignalChip, TONE_BG, TONE_TEXT } from "../../_components/ui";
@@ -131,11 +132,22 @@ async function StockReport({ params }: { params: PageProps<"/stocks/[code]">["pa
         <Feeds data={data} />
       </section>
 
+      <section>
+        <SectionTitle
+          title="촉이의 성적표"
+          desc="지난 참고 의견이 20거래일 뒤 실제로 맞았는지 채점했어요 (백테스트)."
+          aside={
+            <Link href="/backtest" className="hover:text-news">
+              전체 종목 성적 →
+            </Link>
+          }
+        />
+        <StockBacktest result={data.backtest} />
+      </section>
+
       <JevDetails data={data} />
 
-      <p className="text-xs text-muted">
-        과거 같은 신호가 얼마나 맞았는지(백테스트)는 준비 중이에요. 이 리포트는 참고 정보이며 투자 권유가 아니에요.
-      </p>
+      <p className="text-xs text-muted">이 리포트는 참고 정보이며 투자 권유가 아니에요.</p>
     </div>
   );
 }

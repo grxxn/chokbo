@@ -6,6 +6,7 @@ import {
   DECISION_MAX_HEADLINES,
   DECISION_NEWS_DAYS,
 } from "@/lib/collect";
+import { runBacktest, type BacktestResult, type BacktestSignal, type HitRate } from "@/lib/backtest";
 import { sinceLastPriceBreak, type DailyBar } from "@/lib/indicators/compute";
 import { createReadClient } from "@/lib/supabase/server";
 import { changeOf, signalOf, type SignalKey } from "@/lib/view/format";
@@ -195,6 +196,92 @@ export async function getHomeData(): Promise<HomeData> {
   };
 }
 
+/* ---------- 백테스트 ---------- */
+
+type HistoryRow = { code?: string; date: string; answer: string | null; confidence: unknown; probabilities: unknown };
+
+function toSignal(h: HistoryRow): BacktestSignal {
+  return {
+    date: h.date,
+    answer: h.answer,
+    confidence: num(h.confidence),
+    probabilities: (h.probabilities as Record<string, number> | null) ?? {},
+  };
+}
+
+/** 백테스트용 종가 (가장 이른 신호일부터). 신호가 없으면 부르지 않는다 */
+async function backtestBars(db: ReturnType<typeof createReadClient>, code: string, since: string | undefined): Promise<DailyBar[]> {
+  if (!since) return [];
+  const { data, error } = await db.from("daily_prices").select("date, close").eq("code", code).gte("date", since).order("date", { ascending: true });
+  if (error) fail(`load backtest prices ${code}`, error);
+  return data.map((p) => {
+    const close = Number(p.close);
+    return { date: p.date as string, open: close, high: close, low: close, close, volume: 0 };
+  });
+}
+
+export interface BacktestStock {
+  code: string;
+  name: string;
+  kind: "stock" | "etf";
+  result: BacktestResult;
+}
+
+export interface BacktestOverview {
+  stocks: BacktestStock[];
+  confident: HitRate;
+  lean: HitRate;
+  pending: number;
+  signals: number;
+}
+
+const addRate = (a: HitRate, b: HitRate): HitRate => ({ hits: a.hits + b.hits, scored: a.scored + b.scored });
+
+/** 전체 tracked 종목의 백테스트 */
+export async function getBacktestOverview(): Promise<BacktestOverview> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag(DATA_TAG);
+
+  const db = createReadClient();
+  const [stocksRes, historyRes] = await Promise.all([
+    db.from("stocks").select("code, name, kind").eq("tracked", true).order("code"),
+    db
+      .from("jev_decisions")
+      .select("code, date, answer, confidence, probabilities")
+      .eq("question_key", "opinion")
+      .order("date", { ascending: true }),
+  ]);
+  if (stocksRes.error) fail("load tracked stocks", stocksRes.error);
+  if (historyRes.error) fail("load opinion history", historyRes.error);
+
+  const byCode = new Map<string, BacktestSignal[]>();
+  for (const h of historyRes.data as (HistoryRow & { code: string })[]) {
+    const list = byCode.get(h.code) ?? [];
+    list.push(toSignal(h));
+    byCode.set(h.code, list);
+  }
+
+  const stocks = await Promise.all(
+    (stocksRes.data as { code: string; name: string; kind: "stock" | "etf" }[]).map(async (s) => {
+      const history = byCode.get(s.code) ?? [];
+      return { ...s, result: runBacktest(history, await backtestBars(db, s.code, history[0]?.date)) };
+    }),
+  );
+
+  let confident: HitRate = { hits: 0, scored: 0 };
+  let lean: HitRate = { hits: 0, scored: 0 };
+  let pending = 0;
+  let signals = 0;
+  for (const s of stocks) {
+    confident = addRate(confident, s.result.confident);
+    lean = addRate(lean, s.result.lean);
+    pending += s.result.pending;
+    signals += s.result.rows.length;
+  }
+  return { stocks, confident, lean, pending, signals };
+}
+
 /* ---------- 종목 리포트 ---------- */
 
 export interface Decision {
@@ -224,6 +311,8 @@ export interface StockPageData {
   report: Report | null;
   filings: { rceptNo: string; date: string; title: string; url: string; negativeProb: number | null }[];
   news: { id: number; date: string; title: string; url: string; positiveProb: number | null }[];
+  /** 과거 참고 의견이 20거래일 뒤 맞았는지 */
+  backtest: BacktestResult;
 }
 
 export async function getTrackedCodes(): Promise<string[]> {
@@ -246,12 +335,19 @@ export async function getStockPageData(code: string): Promise<StockPageData | nu
 
   if (!/^[0-9A-Z]{6}$/.test(code)) return null;
   const db = createReadClient();
-  const [stockRes, indRes] = await Promise.all([
+  const [stockRes, indRes, historyRes] = await Promise.all([
     db.from("stocks").select("code, name, market, tracked, kind, underlying_index").eq("code", code).maybeSingle(),
     db.from("indicators").select("date, jev_input_text, ma20, ma60, rsi14, vol_ratio, from_52w_high").eq("code", code).order("date", { ascending: false }).limit(1),
+    db
+      .from("jev_decisions")
+      .select("date, answer, confidence, probabilities")
+      .eq("code", code)
+      .eq("question_key", "opinion")
+      .order("date", { ascending: true }),
   ]);
   if (stockRes.error) fail(`load stock ${code}`, stockRes.error);
   if (indRes.error) fail(`load indicators ${code}`, indRes.error);
+  if (historyRes.error) fail(`load opinion history ${code}`, historyRes.error);
   const stock = stockRes.data as
     | { code: string; name: string; market: string; tracked: boolean; kind: "stock" | "etf"; underlying_index: string | null }
     | null;
@@ -260,8 +356,9 @@ export async function getStockPageData(code: string): Promise<StockPageData | nu
     | undefined;
   if (!stock || !ind) return null;
   const date = ind.date;
+  const history = (historyRes.data as HistoryRow[]).map(toSignal);
 
-  const [prices, decisions, report, filings, news] = await Promise.all([
+  const [prices, decisions, report, filings, news, btBars] = await Promise.all([
     db
       .from("daily_prices")
       .select("date, open, high, low, close, volume")
@@ -296,6 +393,7 @@ export async function getStockPageData(code: string): Promise<StockPageData | nu
       .lte("date", date)
       .order("published_at", { ascending: false })
       .limit(DECISION_MAX_HEADLINES),
+    backtestBars(db, code, history[0]?.date),
   ]);
   for (const [what, r] of [
     ["prices", prices],
@@ -376,5 +474,6 @@ export async function getStockPageData(code: string): Promise<StockPageData | nu
       url: n.url,
       positiveProb: num(n.jev_positive_prob),
     })),
+    backtest: runBacktest(history, btBars),
   };
 }
