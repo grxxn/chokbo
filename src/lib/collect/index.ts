@@ -41,6 +41,10 @@ import {
 type Log = (msg: string) => void;
 const noop: Log = () => {};
 
+/** 배치 라우트의 실행 시간 제한. 이 시각(ms)이 지나면 다음 종목을 시작하지 않고 멈춘다 */
+type Deadline = { deadline?: number };
+const pastDeadline = (opts: Deadline) => opts.deadline !== undefined && Date.now() >= opts.deadline;
+
 /** 처음 수집할 때 받을 기간(달력 일수). 252거래일 이상 + RSI 워밍업 여유 */
 export const BACKFILL_CALENDAR_DAYS = 420;
 /** 지표 계산에 읽어 올 최근 일봉 수 */
@@ -368,13 +372,19 @@ async function loadDecisionInput(db: SupabaseClient, s: TrackedStock): Promise<D
 export async function runDecisions(
   db: SupabaseClient,
   engine: DecisionEngine,
-  opts: { codes?: string[]; force?: boolean } = {},
+  opts: { codes?: string[]; force?: boolean } & Deadline = {},
   log: Log = noop,
 ) {
   const stocks = await trackedStocks(db, opts.codes);
   let decided = 0;
+  let complete = true;
 
   for (const s of stocks) {
+    if (pastDeadline(opts)) {
+      complete = false;
+      log(`  시간 제한: ${s.code} 부터는 다음 실행에서 이어서 판단`);
+      break;
+    }
     const input = await loadDecisionInput(db, s);
     if (!input) {
       log(`  ${s.code} ${s.name}: 지표 없음, 건너뜀`);
@@ -412,9 +422,12 @@ export async function runDecisions(
       .join(" ");
     log(`  ${s.code} ${s.name} ${input.date} [${result.rows[0]?.latency_ms}ms]: ${summary}`);
   }
-  log(`decisions: ${decided}개 종목 판단 (${engine.name})`);
-  return { decided };
+  log(`decisions: ${decided}개 종목 판단 (${engine.name})${complete ? "" : ", 남은 종목 있음"}`);
+  return { decided, complete };
 }
+
+/** 종목 리포트를 동시에 몇 건까지 쓸지 */
+export const REPORT_CONCURRENCY = 5;
 
 /** 리포트 모델 요금 (100만 토큰당 달러, claude-opus-5-5). 로그용 추정치 */
 const REPORT_PRICE_PER_MTOK = { input: 4, output: 20 };
@@ -501,42 +514,60 @@ async function reportExists(db: SupabaseClient, scope: string, date: string) {
 export async function runReports(
   db: SupabaseClient,
   writer: ReportWriter,
-  opts: { codes?: string[]; force?: boolean; market?: boolean } = {},
+  opts: { codes?: string[]; force?: boolean; market?: boolean } & Deadline = {},
   log: Log = noop,
 ) {
   const stocks = await trackedStocks(db, opts.codes);
+  let complete = true;
   const usage: ReportUsage = { inputTokens: 0, outputTokens: 0 };
   const addUsage = (u: ReportUsage) => {
     usage.inputTokens += u.inputTokens;
     usage.outputTokens += u.outputTokens;
   };
-  const inputs: StockReportInput[] = [];
   let written = 0;
 
-  for (const s of stocks) {
-    const input = await loadStockReportInput(db, s);
-    if (!input) {
-      log(`  ${s.code} ${s.name}: 판단 없음, 건너뜀`);
-      continue;
+  // 리포트 한 건이 수십 초 걸려서, 몇 건씩 동시에 쓴다. 시장 리포트용 입력은 종목 순서대로 모은다
+  const slots: (StockReportInput | null)[] = stocks.map(() => null);
+  let next = 0;
+  const worker = async () => {
+    while (next < stocks.length) {
+      if (pastDeadline(opts)) {
+        if (complete) log(`  시간 제한: 남은 종목은 다음 실행에서 이어서 작성`);
+        complete = false;
+        return;
+      }
+      const i = next++;
+      const s = stocks[i];
+      const input = await loadStockReportInput(db, s);
+      if (!input) {
+        log(`  ${s.code} ${s.name}: 판단 없음, 건너뜀`);
+        continue;
+      }
+      slots[i] = input;
+      if (!opts.force && (await reportExists(db, s.code, input.date))) {
+        log(`  ${s.code} ${s.name} ${input.date}: 이미 작성함`);
+        continue;
+      }
+      const started = Date.now();
+      const res = await writer.write(STOCK_SYSTEM, stockUserMessage(input));
+      addUsage(res.usage);
+      const row = toReportRow(s.code, input.date, res.output, res.model);
+      const { error } = await db.from("reports").upsert(row, { onConflict: "scope,date" });
+      if (error) throw new Error(`upsert report ${s.code}: ${error.message}`);
+      written++;
+      log(`  ${s.code} ${s.name} ${input.date} [${Date.now() - started}ms]: ${row.summary}`);
     }
-    inputs.push(input);
-    if (!opts.force && (await reportExists(db, s.code, input.date))) {
-      log(`  ${s.code} ${s.name} ${input.date}: 이미 작성함`);
-      continue;
-    }
-    const started = Date.now();
-    const res = await writer.write(STOCK_SYSTEM, stockUserMessage(input));
-    addUsage(res.usage);
-    const row = toReportRow(s.code, input.date, res.output, res.model);
-    const { error } = await db.from("reports").upsert(row, { onConflict: "scope,date" });
-    if (error) throw new Error(`upsert report ${s.code}: ${error.message}`);
-    written++;
-    log(`  ${s.code} ${s.name} ${input.date} [${Date.now() - started}ms]: ${row.summary}`);
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(REPORT_CONCURRENCY, stocks.length) }, worker));
+  const inputs = slots.filter((x): x is StockReportInput => x !== null);
 
-  // 시장 리포트: 국내 주식만으로, 가장 많은 종목이 공유하는 기준일로 쓴다 (해외 ETF 는 다른 시장이라 섞지 않는다)
+  // 종목 리포트를 다 쓰기 전에 멈췄다면 시장 리포트는 다음 실행으로 미룬다
   const stockInputs = inputs.filter((i) => !i.etf);
-  if (opts.market !== false && stockInputs.length > 0) {
+  if (complete && pastDeadline(opts)) {
+    complete = false;
+    log("  시간 제한: 시장 리포트는 다음 실행에서 작성");
+  }
+  if (complete && opts.market !== false && stockInputs.length > 0) {
     const counts = new Map<string, number>();
     for (const i of stockInputs) counts.set(i.date, (counts.get(i.date) ?? 0) + 1);
     const date = [...counts].sort((a, b) => b[1] - a[1] || b[0].localeCompare(a[0]))[0][0];
@@ -581,5 +612,5 @@ export async function runReports(
   log(
     `reports: ${written}건 작성, 입력 ${usage.inputTokens.toLocaleString()} / 출력 ${usage.outputTokens.toLocaleString()} 토큰 (약 $${cost.toFixed(3)})`,
   );
-  return { written, usage, cost };
+  return { written, usage, cost, complete };
 }

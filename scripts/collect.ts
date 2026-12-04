@@ -13,8 +13,9 @@
  *   pnpm collect reports [--force] [--no-market] [코드...]
  *                             종목별 Claude 리포트 + 시장 리포트. 같은 기준일은 --force 일 때만 다시 작성
  *   pnpm collect all          위 순서대로 전부
- * 배치 엔드포인트(8단계)가 생기면 같은 함수를 재사용한다.
+ * `all` 은 배치 라우트(/api/cron/daily)와 같은 runDaily 를 쓴다.
  */
+import { randomUUID } from "node:crypto";
 import {
   collectFilings,
   collectNews,
@@ -27,6 +28,8 @@ import {
   syncDartCorpCodes,
   syncListedStocks,
 } from "@/lib/collect";
+import { runDaily } from "@/lib/collect/daily";
+import { releaseBatchLock, withBatchLock } from "@/lib/cron/lock";
 import { createJevEngine } from "@/lib/decisions/jev";
 import { createClaudeWriter } from "@/lib/reports/claude";
 import { createAdminClient } from "@/lib/supabase/server";
@@ -78,18 +81,23 @@ async function main() {
       );
       break;
     }
-    case "all":
-      await syncListedStocks(db, log);
-      await selectTopByMarketCap(db, 30, log);
-      await selectTopEtfs(db, 10, log);
-      await collectPrices(db, {}, log);
-      await computeIndicators(db, {}, log);
-      await syncDartCorpCodes(db, log);
-      await collectFilings(db, {}, log);
-      await collectNews(db, {}, log);
-      await runDecisions(db, createJevEngine(), {}, log);
-      await runReports(db, createClaudeWriter(), {}, log);
+    case "all": {
+      // 크론 실행과 겹치면 같은 리포트를 두 번 쓰게 되니 같은 잠금을 쓴다.
+      // 시간 제한 없이 끝까지 도니 잠금을 길게 잡고, Ctrl+C 로 멈추면 바로 푼다
+      const holder = randomUUID();
+      const stop = () => void releaseBatchLock(db, "daily", holder).finally(() => process.exit(130));
+      process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
+      const run = await withBatchLock(
+        db,
+        "daily",
+        60 * 60,
+        () => runDaily(db, { engine: createJevEngine, writer: createClaudeWriter }, log),
+        holder,
+      );
+      if (run.locked) console.error("다른 배치가 실행 중이에요. 끝난 뒤 다시 실행해 주세요.");
       break;
+    }
     default:
       console.error("usage: pnpm collect <stocks|top [n]|etfs [n]|prices|indicators|dart|filings|news|decisions|reports|all>");
       process.exit(1);

@@ -45,5 +45,6 @@ pnpm dlx supabase db push
 | `news` | (code, url) | 배치 | 누구나 |
 | `watchlist` | (user_id, code) | 본인 | 본인 |
 | `batch_runs` | (date, step) | 배치 | 배치만 |
+| `batch_lock` | name | 배치 | 배치만 (크론 실행이 겹치지 않게 잡는 잠금) |
 
 배치는 `SUPABASE_SERVICE_ROLE_KEY`(RLS 우회)로 upsert하고, 페이지는 `SUPABASE_ANON_KEY`로 읽기만 합니다.
