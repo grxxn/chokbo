@@ -5,6 +5,7 @@ import {
   formatChange,
   formatPrice,
   formatProb,
+  josa,
   leanOf,
   movingAverageSeries,
   readFilings,
@@ -91,5 +92,15 @@ describe("plain readings", () => {
   it("measures distance from a moving average", () => {
     expect(vsAverage(110, 100)).toBeCloseTo(0.1);
     expect(vsAverage(110, null)).toBeNull();
+  });
+});
+
+describe("josa", () => {
+  it("picks the particle by the final consonant", () => {
+    expect(josa("금리", "이", "가")).toBe("금리가");
+    expect(josa("환율", "이", "가")).toBe("환율이");
+    expect(josa("금리", "은", "는")).toBe("금리는");
+    expect(josa("환율", "은", "는")).toBe("환율은");
+    expect(josa("GDP", "은", "는")).toBe("GDP는");
   });
 });

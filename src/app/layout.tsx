@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Jua, Noto_Sans_KR } from "next/font/google";
 import Link from "next/link";
 import { Choki } from "./_components/Choki";
+import { NavLinks } from "./_components/NavLinks";
 import "./globals.css";
 
 const noto = Noto_Sans_KR({
@@ -26,20 +27,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="ko" className={`${noto.variable} ${jua.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col font-sans">
         <header className="border-b-2 border-ink bg-white">
-          <div className="mx-auto flex h-16 w-full max-w-[1200px] items-center gap-6 px-5">
-            <Link href="/" className="flex items-center gap-2" aria-label="촉보 홈">
+          <div className="mx-auto flex h-16 w-full max-w-[1200px] items-center gap-4 px-5 sm:gap-6">
+            <Link href="/" className="flex shrink-0 items-center gap-2" aria-label="촉보 홈">
               <Choki size={36} effects={false} />
-              <span className="font-display text-[26px] leading-none">촉보</span>
-              <span className="rounded bg-news px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-white">NEWS</span>
+              <span className="whitespace-nowrap font-display text-[26px] leading-none">촉보</span>
+              <span className="hidden rounded bg-news px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-white sm:inline">NEWS</span>
             </Link>
-            <nav className="flex gap-5 text-sm">
-              <Link href="/" className="font-bold hover:text-news">
-                오늘의 소식
-              </Link>
-              <Link href="/backtest" className="hover:text-news">
-                촉이의 성적표
-              </Link>
-            </nav>
+            <NavLinks />
           </div>
         </header>
         <main className="mx-auto w-full max-w-[1200px] flex-1 px-5 py-7">{children}</main>

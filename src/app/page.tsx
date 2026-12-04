@@ -205,7 +205,7 @@ const SECTOR_NAMES = 4;
 
 function SectorMoods({ sectors }: { sectors: SectorMood[] }) {
   return (
-    <section>
+    <section id="sectors" className="scroll-mt-6">
       <SectionTitle
         title="업종별 분위기"
         desc="판단 모델(Jev)이 종목마다 최근 7일 뉴스가 긍정적인지 본 확률을 업종별로 평균 냈어요."

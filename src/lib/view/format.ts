@@ -157,3 +157,11 @@ export function formatDateKo(iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);
   return `${y}년 ${m}월 ${d}일`;
 }
+
+/** 앞말 받침에 맞는 조사. josa("금리", "이", "가") → "금리가", josa("환율", "은", "는") → "환율은" */
+export function josa(word: string, withFinal: string, withoutFinal: string): string {
+  const last = word.charCodeAt(word.length - 1);
+  const hangul = last >= 0xac00 && last <= 0xd7a3;
+  const hasFinal = hangul && (last - 0xac00) % 28 !== 0;
+  return word + (hasFinal ? withFinal : withoutFinal);
+}
