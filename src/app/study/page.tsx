@@ -31,7 +31,9 @@ export default function StudyPage() {
             촉이 기자의 경제 기초 리포트
           </p>
           <h1 className="mt-3 font-display text-[26px] leading-snug md:text-[32px]">
-            뉴스가 어려운 건 단어 몇 개 때문이에요. 촉이가 그림과 함께 하나씩 취재했어요.
+            오늘의 취재 주제는 &apos;경제 기초&apos;예요.
+            <br />
+            촉이가 발로 뛰어 그림 기사로 정리했어요.
           </h1>
         </Bubble>
       </section>
